@@ -2,6 +2,11 @@
 // ADDING A LANGUAGE: copy this file to <code>.js, translate values, register
 // it in index.js DICTS. That's all.
 export default {
+  '加载更多结果': 'Load more results',
+  '综合排序': 'Relevance',
+  '最多播放': 'Most viewed',
+  '最新发布': 'Newest',
+
   "播放进度": "Playback progress",
   "松开后跳转 · 返回取消": "Release to seek · Back to cancel",
   '播放设置': 'Playback settings',
@@ -528,4 +533,6 @@ export default {
   "当前视频未提供人物遮罩": "This video has no person mask",
   "弹幕关闭时不加载人物遮罩": "Masks are not loaded while danmaku is off",
   "当前片段暂无人物遮罩": "No person mask at this point in the video",
+  "当前时间": "Current time",
+  "{time} 结束": "Ends at {time}",
 };

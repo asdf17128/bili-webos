@@ -17,7 +17,7 @@ const THUMB_W_SMALL = { 2: 600, 3: 450, 4: 336 };
 export function thumbUrl(pic, cols) {
   if (!pic) return '';
   let u = pic.startsWith('//') ? 'https:' + pic : pic;
-  if (u.includes('hdslb.com') && !u.includes('@')) {
+  if ((u.includes('hdslb.com') || u.includes('://archive.biliimg.com/')) && !u.includes('@')) {
     const table = perfFlag('thumbSmall') ? THUMB_W_SMALL : THUMB_W;
     const w = perfFlag('thumbRightsize') ? (table[cols] || 540) : 672;
     u += `@${w}w_${Math.round(w / 1.6)}h_1c.webp`;

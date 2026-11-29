@@ -268,6 +268,7 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
                 const row = Math.floor(i / cols) + 1;
                 return (
                   <VideoCard
+                    cols={cols}
                     key={v.bvid || `i-${i}`}
                     video={v}
                     focusId={`content-${row}-${i % cols}`}

@@ -17,8 +17,9 @@ export default function SubtitleLayer({ videoRef, cues, enabled, lead = 0, lift 
     idxRef.current = -2;
     if (!enabled || !cues || cues.length === 0) return;
     let raf = 0;
-    const tick = () => {
-      const v = videoRef.current;
+    const v = videoRef.current;
+    if (!v) return;
+    const paint = () => {
       const box = boxRef.current;
       if (v && box) {
         const i = pickCueIndex(cues, v.currentTime + lead);
@@ -32,10 +33,19 @@ export default function SubtitleLayer({ videoRef, cues, enabled, lead = 0, lift 
           }
         }
       }
-      raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
+    const tick = () => {
+      paint();
+      if (!v.paused && !v.ended) raf = requestAnimationFrame(tick);
+    };
+    const sync = () => { cancelAnimationFrame(raf); tick(); };
+    const events = ['play', 'pause', 'ended', 'seeked', 'loadedmetadata'];
+    events.forEach(name => v.addEventListener(name, sync));
+    sync();
+    return () => {
+      cancelAnimationFrame(raf);
+      events.forEach(name => v.removeEventListener(name, sync));
+    };
   }, [cues, enabled, lead, videoRef]);
 
   if (!enabled || !cues || cues.length === 0) return null;

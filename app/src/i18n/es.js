@@ -1,5 +1,10 @@
 // Spanish dictionary. Keys are the Chinese source strings (see index.js).
 export default {
+  '加载更多结果': 'Cargar más resultados',
+  '综合排序': 'Relevancia',
+  '最多播放': 'Más vistos',
+  '最新发布': 'Más recientes',
+
   "播放进度": "Progreso de reproducción",
   "松开后跳转 · 返回取消": "Suelta para saltar · Atrás para cancelar",
   '播放设置': 'Ajustes de reproducción',
@@ -526,4 +531,6 @@ export default {
   "当前视频未提供人物遮罩": "Este vídeo no ofrece máscara de personas",
   "弹幕关闭时不加载人物遮罩": "Las máscaras no se cargan con danmaku desactivado",
   "当前片段暂无人物遮罩": "No hay máscara de personas en este punto del vídeo",
+  "当前时间": "Hora actual",
+  "{time} 结束": "Termina {time}",
 };

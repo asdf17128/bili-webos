@@ -63,6 +63,7 @@ export default React.memo(function VideoGrid({ videos = [], group = 'content', s
     if (!m || m[1] !== group) return;
     const gridRow = parseInt(m[2]) - startRow;
     if (gridRow < 0 && !(header && gridRow === -1)) return;
+    if (gridRow === lastRowRef.current) return;
     lastRowRef.current = gridRow;
     scrollToRow(gridRow);
   }) : undefined), [group, startRow, scrollToRow, !!header]);
@@ -144,6 +145,7 @@ export default React.memo(function VideoGrid({ videos = [], group = 'content', s
           const bvid = video.bvid || video.bv_id;
           return (
             <VideoCard
+              cols={cols}
               key={bvid || `v-${row}-${col}`}
               video={video}
               focusId={`${group}-${row}-${col}`}

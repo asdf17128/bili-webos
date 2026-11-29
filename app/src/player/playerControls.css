@@ -50,7 +50,40 @@
   padding-bottom: 28px;
 }
 
-.player-controls-vod .player-title {
+.player-top-bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 41;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  box-sizing: border-box;
+  padding: 28px 64px 36px;
+  background: linear-gradient(to bottom,
+    rgba(0, 0, 0, .54) 0,
+    rgba(0, 0, 0, .38) 42%,
+    rgba(0, 0, 0, .14) 76%,
+    rgba(0, 0, 0, 0) 100%);
+  color: #fff;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+  transition: opacity .3s;
+  will-change: auto;
+}
+
+.player-top-bar.hidden {
+  opacity: 0;
+}
+
+.player-top-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-right: 28px;
+}
+
+.player-top-bar .player-title {
   margin-bottom: 8px;
   font-size: calc(30px * var(--ui-scale));
   font-weight: 700;
@@ -60,7 +93,7 @@
   text-overflow: ellipsis;
 }
 
-.player-controls-vod .player-author-meta {
+.player-top-bar .player-author-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -72,7 +105,7 @@
   line-height: 1.45;
 }
 
-.player-controls-vod .player-author-identity {
+.player-top-bar .player-author-identity {
   display: inline-flex;
   align-items: baseline;
   flex: 0 1 auto;
@@ -81,7 +114,7 @@
   margin-right: 16px;
 }
 
-.player-controls-vod .player-author-name {
+.player-top-bar .player-author-name {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -90,19 +123,65 @@
   color: #fff;
 }
 
-.player-controls-vod .player-author-followers {
+.player-top-bar .player-author-followers {
   flex: none;
   margin-left: 12px;
   white-space: nowrap;
 }
 
-.player-controls-vod .player-publish-meta,
-.player-controls-vod .player-disclaimer {
+.player-top-bar .player-part-meta,
+.player-top-bar .player-publish-meta,
+.player-top-bar .player-disclaimer {
   min-width: 0;
   margin-right: 16px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.player-top-bar .player-status-pill {
+  flex: none;
+  margin-right: 14px;
+  padding: 1px 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, .14);
+  color: #f3f3f5;
+  font-size: calc(16px * var(--ui-scale));
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.player-top-clock {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.player-clock-time {
+  font-size: calc(30px * var(--ui-scale));
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+
+.player-clock-end {
+  margin-top: 4px;
+  font-size: calc(17px * var(--ui-scale));
+  font-weight: 600;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, .84);
+}
+
+.player-top-right-live {
+  flex: 0 0 auto;
+  margin-right: 88px;
 }
 
 .player-controls-vod .player-control-deck > .player-progress-bar {
@@ -450,6 +529,7 @@
    Switching auto/hidden here rebuilds it while the panel is moving on TV.
    Collapsed pointer input is already owned by the preview/whole-panel handler. */
 @media (prefers-reduced-motion: reduce) {
+  .player-top-bar { transition: opacity .3s; }
   .player-controls.player-controls-vod { transition: opacity .3s; }
   .player-controls-vod .player-control-icon { transition: none; }
   .player-controls-vod .player-control.triple-pop .player-control-icon { animation: none; }
@@ -465,17 +545,27 @@
 
 /* Compact the chrome, not the readable type, on 720p panels. */
 @media (max-height: 800px), (max-width: 1366px) {
+  .player-top-bar {
+    padding: 20px 36px 28px;
+  }
+
+  .player-top-meta { margin-right: 20px; }
+  .player-top-bar .player-title { margin-bottom: 4px; font-size: calc(26px * var(--ui-scale)); }
+  .player-top-bar .player-author-identity { max-width: 100%; margin-right: 12px; }
+  .player-top-bar .player-author-followers { margin-left: 8px; }
+  .player-top-bar .player-part-meta,
+  .player-top-bar .player-publish-meta,
+  .player-top-bar .player-disclaimer { margin-right: 12px; }
+  .player-top-bar .player-status-pill { margin-right: 10px; }
+  .player-clock-time { font-size: calc(26px * var(--ui-scale)); }
+  .player-clock-end { font-size: calc(16px * var(--ui-scale)); }
+
   .player-controls.player-controls-vod {
     --preview-height: 64px;
     padding: 32px 36px 0;
   }
 
   .player-controls-vod .player-control-deck { padding-bottom: 6px; }
-  .player-controls-vod .player-title { margin-bottom: 4px; font-size: calc(26px * var(--ui-scale)); }
-  .player-controls-vod .player-author-identity { max-width: 100%; margin-right: 12px; }
-  .player-controls-vod .player-author-followers { margin-left: 8px; }
-  .player-controls-vod .player-publish-meta,
-  .player-controls-vod .player-disclaimer { margin-right: 12px; }
   .player-controls-vod .player-timeline-meta { margin-top: 6px; }
   .player-controls-vod .player-control-deck > .player-progress-bar { margin-top: 6px; margin-bottom: 10px; }
   .player-controls-vod .player-btns {

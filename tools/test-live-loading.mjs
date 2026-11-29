@@ -208,6 +208,21 @@ await test('Nerd live panel is opt-in and never invents native transfer counts',
  const text=await page.locator('.nerd-info').innerText();
  assert.match(text,/媒体下载：—/);assert.match(text,/音频编码：—/);
 });
+await test('live top bar displays wall clock clear of LIVE badge and chat rail',async page=>{
+ await open(page);await loaded(page);
+ await page.evaluate(()=>document.querySelector('video').dispatchEvent(new Event('playing')));
+ await page.keyboard.press('ArrowUp');
+ await page.waitForSelector('.player-top-bar-live:not(.hidden)');
+ const clockText=await page.locator('.player-top-bar-live .player-clock-time').textContent();
+ assert.match(clockText,/^\d{2}:\d{2}$/);
+ const before=await page.locator('.player-top-bar-live .player-top-clock').boundingBox();
+ assert.ok(before.x+before.width<1920-90,'wall clock leaves room for LIVE badge');
+ for(let i=0;i<2;i++)await page.keyboard.press('ArrowRight');
+ await page.keyboard.press('Enter');
+ await page.waitForTimeout(100);
+ const after=await page.locator('.player-top-bar-live .player-top-clock').boundingBox();
+ assert.ok(after.x+after.width<=1500,'wall clock shifts left of chat rail when interact is on');
+});
 await browser.close();await writeFile(`${output}/results.json`,JSON.stringify(results,null,2));
 console.log(`${results.filter(r=>r.pass).length}/${results.length} live loading tests passed`);
 process.exitCode=results.some(r=>!r.pass)?1:0;

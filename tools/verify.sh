@@ -89,6 +89,7 @@ node --test app/src/utils/hiddenRecommendations.test.js app/src/utils/hiddenReco
 node tools/test-recommendation-feedback.mjs || { echo "FAIL: recommendation feedback transport"; exit 1; }
 node tools/test-recommendation-account-scope.mjs || { echo "FAIL: recommendation account scope"; exit 1; }
 node --test app/src/utils/authorFollowers.test.js || { echo "FAIL: public author statistics"; exit 1; }
+node --test app/src/player/wallClock.test.js || { echo "FAIL: player wall clock"; exit 1; }
 # C-I18N-01: every t('…') key covered in every dictionary (missing = zh fallback leaks)
 node tools/test-i18n-coverage.mjs || { echo "FAIL: i18n coverage"; exit 1; }
 # C-I18N-04: locale-aware formatters (万/亿 vs K/M, relative time)

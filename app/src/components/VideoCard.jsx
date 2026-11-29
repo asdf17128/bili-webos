@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useSyncExternalStore, useRef, useState } from 'react';
 import { useFocusable } from '../hooks/useFocus';
 import { formatCount, formatDuration, formatTime, cleanTitle } from '../utils/format';
 import { thumbUrl } from '../utils/thumb';
@@ -8,7 +8,33 @@ import { t } from '../i18n';
 import { mark } from '../utils/perf';
 import { titleMT, useTitlesMT } from '../utils/titlemt';
 
-export default React.memo(function VideoCard({ video, focusId, row, col, group, onSelect, onLongPress, onNavigate, followed = false }) {
+// All card thumbnails use the same viewport and preload distance.
+const thumbCallbacks = new Map();
+let thumbObserver;
+function observeThumb(el, callback) {
+  if (!thumbObserver) {
+    thumbObserver = new IntersectionObserver(entries => {
+      for (const entry of entries) thumbCallbacks.get(entry.target)?.(entry);
+    }, { rootMargin: '1080px 0px' });
+  }
+  thumbCallbacks.set(el, callback);
+  thumbObserver.observe(el);
+  return () => {
+    if (!thumbCallbacks.delete(el)) return;
+    thumbObserver.unobserve(el);
+    if (!thumbCallbacks.size) {
+      thumbObserver.disconnect();
+      thumbObserver = null;
+    }
+  };
+}
+
+const subscribeProgress = notify => storage.onProgressChange(notify);
+
+export default React.memo(function VideoCard({
+  video, focusId, row, col, group, onSelect, onLongPress, onNavigate, followed = false,
+  cols = Math.min(4, Math.max(2, storage.getSettings().gridCols || 3)),
+}) {
   const handleSelect = useCallback(() => {
     onSelect?.(video);
   }, [video, onSelect]);
@@ -25,9 +51,6 @@ export default React.memo(function VideoCard({ video, focusId, row, col, group, 
     onLongPress: handleLongPress,
     onNavigate,
   });
-
-  // 缩略图按当前列数取尺寸(每行几个 = 卡片多宽)。
-  const cols = Math.min(4, Math.max(2, storage.getSettings().gridCols || 3));
 
   // 浏览器内置的 loading=lazy 触发时机不可控:真机实测"卡片挂载→图片显示"
   // p50 638ms,而请求本身只要 254ms —— 中间 ~384ms 是它在等元素"足够接近视口"。
@@ -48,9 +71,7 @@ export default React.memo(function VideoCard({ video, focusId, row, col, group, 
     // 而引擎内部(布局/绘制/解码)占 2169ms —— 100+ 张卡片的位图全程常驻是
     // 引擎侧的主要负担(每张解码后约 0.44MB)。卡片框不动,只释放 <img>,
     // 所以滚动几何完全不受影响(那块历史上出过 bug,不碰)。
-    const io = new IntersectionObserver((entries) => {
-      const e = entries[entries.length - 1];
-      if (!e) return;
+    const stop = observeThumb(el, e => {
       // Chrome 51–57 has IntersectionObserver but lacks isIntersecting.
       // Preserve modern edge-touch semantics when the boolean is available.
       if (typeof e.isIntersecting === 'boolean' ? e.isIntersecting : e.intersectionRatio > 0) {
@@ -59,16 +80,15 @@ export default React.memo(function VideoCard({ video, focusId, row, col, group, 
         // 加载过就不用再盯着了 —— 100+ 个 observer 一直活着,会在每次滚动时
         // 都参与计算,吃掉按键→绘制这条关键路径(实测跟手 p50 24.2→29.5ms)。
         // 只有开了"离屏卸载"才需要继续观察。
-        if (!perfFlag('unloadOffscreen')) io.disconnect();
+        if (!perfFlag('unloadOffscreen')) stop();
       }
       else if (perfFlag('unloadOffscreen')) {
         // rootMargin 只有一个,所以用交叉比例 + 距离判断:完全离开且远离才卸
         const r = e.boundingClientRect;
         if (r.bottom < -1080 || r.top > 1080 * 2) setEager(false);
       }
-    }, { rootMargin: '1080px 0px' });
-    io.observe(el);
-    return () => io.disconnect();
+    });
+    return stop;
   }, []);
 
   // 图片:从卡片挂载到缩略图 onload。占位灰块停留多久,用户是直接看得见的。
@@ -83,8 +103,10 @@ export default React.memo(function VideoCard({ video, focusId, row, col, group, 
   useTitlesMT();
 
   // Refresh the resume bar when the player exits (fires once per exit).
-  const [, bumpProgress] = useReducer(x => x + 1, 0);
-  useEffect(() => storage.onProgressChange(bumpProgress), []);
+  const localProgress = useSyncExternalStore(subscribeProgress, () => {
+    const entry = video.bvid && !video.isLive && storage.getProgress(video.bvid);
+    return entry ? entry.progress / entry.duration : 0;
+  });
 
   const thumb = thumbUrl(video.pic || video.cover || '', cols);
 
@@ -108,11 +130,7 @@ export default React.memo(function VideoCard({ video, focusId, row, col, group, 
           // this TV's live truth (written on player exit) — it outranks the
           // server annotation on history rows, which is only as fresh as the
           // page fetch ("都放一半了列表里还在一开始").
-          let p = 0;
-          if (video.bvid && !video.isLive) {
-            const lp = storage.getProgress(video.bvid);
-            if (lp) p = lp.progress / lp.duration;
-          }
+          let p = localProgress;
           if (!p && video.progress > 0 && video.duration > 0) {
             p = video.progress / video.duration;
           }

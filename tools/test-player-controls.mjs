@@ -13,7 +13,7 @@ const baseline = process.argv.includes('--baseline');
 const output = process.env.CONTROLS_OUTPUT || '/tmp/bili-player-controls';
 await mkdir(output, { recursive: true });
 const reports = [];
-const sourcePaths = ['app/src/player/controlTiming.js', 'app/src/utils/diagnosticReport.js', 'app/src/components/DiagPanel.jsx', 'app/src/player/progressReporter.js', 'app/src/player/remoteRepeat.js', 'app/src/player/PlayerPrimaryControls.jsx', 'app/src/player/controlFocus.js', 'app/src/player/PlayerTimeline.jsx', 'app/src/player/PlayerRecommendationGrid.jsx', 'app/src/player/TimedDanmakuLayer.jsx', 'app/src/player/useMediaClock.js', 'app/src/player/PlayerPage.jsx', 'app/src/player/adjacentVideo.js', 'app/src/player/SubtitleLayer.jsx', 'app/src/player/playerControls.css', 'app/src/player/PlayerMoreControls.jsx', 'app/src/player/playerMoreControls.css', 'app/src/components/Icon.jsx', 'app/src/i18n/en.js', 'app/src/i18n/es.js', 'app/src/styles.css', 'app/src/tv-design.css', 'app/src/hooks/useAuthorFollowers.js', 'app/src/utils/authorFollowers.js'];
+const sourcePaths = ['app/src/player/controlTiming.js', 'app/src/utils/diagnosticReport.js', 'app/src/components/DiagPanel.jsx', 'app/src/player/progressReporter.js', 'app/src/player/remoteRepeat.js', 'app/src/player/PlayerPrimaryControls.jsx', 'app/src/player/controlFocus.js', 'app/src/player/PlayerTimeline.jsx', 'app/src/player/PlayerWallClock.jsx', 'app/src/player/wallClock.js', 'app/src/player/PlayerRecommendationGrid.jsx', 'app/src/player/TimedDanmakuLayer.jsx', 'app/src/player/useMediaClock.js', 'app/src/player/PlayerPage.jsx', 'app/src/player/adjacentVideo.js', 'app/src/player/SubtitleLayer.jsx', 'app/src/player/playerControls.css', 'app/src/player/PlayerMoreControls.jsx', 'app/src/player/playerMoreControls.css', 'app/src/components/Icon.jsx', 'app/src/i18n/en.js', 'app/src/i18n/es.js', 'app/src/styles.css', 'app/src/tv-design.css', 'app/src/hooks/useAuthorFollowers.js', 'app/src/utils/authorFollowers.js'];
 const hashSources = () => Promise.all(sourcePaths.map(async path => [path, createHash('sha256').update(await readFile(path)).digest('hex')])).then(Object.fromEntries);
 const sources = await hashSources();
 if (process.env.CONTROLS_ANALYZE_ONLY) {
@@ -83,9 +83,9 @@ function analyzeScenePixels(referenceBytes, controlsBytes, geometry) {
       minimumCorrelation: rows.length ? Math.min(...rows.map(value => value.correlation)) : null,
       minimumShownStd: rows.length ? Math.min(...rows.map(value => value.shownStd)) : null, rows };
   };
-  const title = band(geometry.title.y, geometry.title.bottom);
+  const title = band(geometry.timeline.y, geometry.timeline.bottom);
   const controls = band(geometry.buttons.y, geometry.buttons.bottom);
-  const fade = band(geometry.controls.y, geometry.title.y - 2);
+  const fade = band(geometry.controls.y, geometry.timeline.y - 2);
   const byY = new Map(fade.rows.map(value => [value.y, value]));
   fade.maximum16pxDrop = Math.max(0, ...fade.rows.filter(value => byY.has(value.y + 16)).map(value => value.retainedDetail - byY.get(value.y + 16).retainedDetail));
   return { method: 'Per-row regression of screenshot sRGB luma, controlled scene without/with controls; excludes reference std<8. Retained detail is a pixel metric, not physical optical transmittance or text contrast.', roi: { x0, x1 }, title, controls, fade };
@@ -114,7 +114,7 @@ async function fixture(options = {}) {
     delete window.webOS; delete window.PalmServiceBridge;
     localStorage.clear();
     localStorage.setItem('bili_proxyUrl', JSON.stringify('http://127.0.0.1:9527'));
-    localStorage.setItem('bili_settings', JSON.stringify({ language: options.language || 'zh', uiScale: options.scale || 1, gridCols: 3, quality: 80, qualityMode: 'manual', subtitle: !options.subtitleOff, danmaku: !!options.mask, danmakuMask: !!options.mask, playbackMode: 'stop' }));
+    localStorage.setItem('bili_settings', JSON.stringify({ language: options.language || 'zh', uiScale: options.scale || 1, gridCols: 3, quality: 80, qualityMode: 'manual', subtitle: !options.subtitleOff, danmaku: !!options.mask, danmakuMask: !!options.mask, nerdInfo: !!options.nerdInfo, playbackMode: 'stop' }));
     localStorage.setItem('bili_perfopt', JSON.stringify({ prefetchPage: false, warmPlayer: false }));
     // These credentials exist only in this new browser context. Every outgoing
     // HTTP/WS call outside Vite is intercepted before it reaches the network.
@@ -271,7 +271,7 @@ async function state(page) {
   return page.evaluate(() => {
     const box = selector => { const el = document.querySelector(selector); if (!el) return null; const r = el.getBoundingClientRect(), s = getComputedStyle(el); return { x: r.x, y: r.y, width: r.width, height: r.height, bottom: r.bottom, visibleBottom: Math.min(r.bottom, innerHeight), right: r.right, opacity: s.opacity, background: s.background, color: s.color }; };
     const controls = document.querySelector('.player-controls');
-    return { controls: box('.player-controls'), video: box('video'), progress: box('.player-progress-bar'), buttons: box('.player-btns'), title: box('.player-title'), subtitle: box('.subtitle-text'), tabs: box('.panel-tab-row'), card: box('.related-card'), preview: box('.player-recommendation-preview'), focused: document.querySelector('.player-btn.focused')?.textContent, relatedCards: document.querySelectorAll('.related-card').length, visibleControls: !!controls && !controls.classList.contains('hidden'), expanded: controls?.classList.contains('recommendations-open'), controlsScroll: controls?.scrollTop, media: { paused: document.querySelector('video')?.paused, time: document.querySelector('video')?.currentTime }, input: window.__controlsInput, probe: window.__controlsProbe };
+    return { topBar: box('.player-top-bar'), clock: box('.player-clock-time'), clockEnd: box('.player-clock-end'), clockText: document.querySelector('.player-clock-time')?.textContent || '', clockEndText: document.querySelector('.player-clock-end')?.textContent || '', controls: box('.player-controls'), video: box('video'), timeline: box('.player-timeline-meta'), progress: box('.player-progress-bar'), buttons: box('.player-btns'), title: box('.player-title'), subtitle: box('.subtitle-text'), tabs: box('.panel-tab-row'), card: box('.related-card'), preview: box('.player-recommendation-preview'), focused: document.querySelector('.player-btn.focused')?.textContent, relatedCards: document.querySelectorAll('.related-card').length, visibleControls: !!controls && !controls.classList.contains('hidden'), expanded: controls?.classList.contains('recommendations-open'), controlsScroll: controls?.scrollTop, media: { paused: document.querySelector('video')?.paused, time: document.querySelector('video')?.currentTime }, input: window.__controlsInput, probe: window.__controlsProbe };
   });
 }
 async function openControls(page) { await page.keyboard.press('ArrowUp'); await page.waitForFunction(() => !document.querySelector('.player-controls').classList.contains('hidden')); await page.waitForTimeout(350); }
@@ -364,8 +364,10 @@ for (const size of [{width:1920,height:1080,scale:1},{width:1280,height:720,scal
   assert.ok(cursor.width>=24 && cursor.x>=0 && cursor.x+cursor.width<=size.width);
   const preview=await page.locator('.player-scrub-preview').boundingBox();
   assert.ok(preview.y>=0 && preview.y+preview.height<=size.height,'time preview and hint fit the screen');
-  const title=await page.locator('.player-title').boundingBox();
-  assert.ok(preview.y+preview.height<=title.y-8,'preview does not obscure video metadata');
+  const topBar=await page.locator('.player-top-bar').boundingBox();
+  const timeline=await page.locator('.player-timeline-meta').boundingBox();
+  assert.ok(preview.y>=topBar.y+topBar.height+8,'preview does not obscure top header');
+  assert.ok(preview.y+preview.height<=timeline.y-4,'preview does not obscure video timeline');
   assert.equal(await page.locator('.subtitle-text').count(),0,'seek preview does not compete with old-position subtitles');
   assert.equal((await state(page)).probe.seeks.length,0);
   await shot(f,'selected-progress-'+size.height);
@@ -1027,7 +1029,7 @@ for (const options of [
   assert.ok(s.progress.height >= 6, 'progress remains at least 6px');
   assert.ok(s.buttons.y >= s.progress.bottom + 8, 'controls do not overlap the timeline');
   assert.ok(s.preview && s.preview.height > 20 && s.preview.y < options.height && s.preview.bottom > s.preview.y, 'controls opening exposes a real recommendation preview without Down');
-  assert.ok(s.subtitle && s.subtitle.y >= 0 && s.subtitle.bottom <= s.title.y, 'subtitle stays in viewport and does not overlap the control title');
+  assert.ok(s.subtitle && s.subtitle.y >= s.topBar.bottom && s.subtitle.bottom <= s.timeline.y, 'subtitle stays between top bar and bottom deck');
   assert.equal(s.focused, '暂停', 'preview does not steal initial control focus');
   assert.equal(await f.page.locator('.related-grid').count(), 1, 'preview and expansion share one recommendation grid');
   const preview = await f.page.locator('.player-recommendation-preview').evaluate(el => {
@@ -1197,7 +1199,7 @@ if (!baseline) {
       requestAnimationFrame(sample);
     });
     if (input === 'wheel') {
-      await f.page.mouse.move(before.title.x + 80, before.title.y + 10);
+      await f.page.mouse.move(before.progress.x + 80, before.buttons.y + 10);
       await f.page.mouse.wheel(0, 120);
     } else await f.page.keyboard.press('ArrowDown');
     await f.page.waitForTimeout(750);
@@ -1269,7 +1271,7 @@ if (!baseline) {
     assert.equal(collapsed.expanded, false);
     await f.page.waitForTimeout(450);
     const restoredSubtitle = await state(f.page);
-    assert.ok(restoredSubtitle.subtitle.y >= 0 && restoredSubtitle.subtitle.bottom <= restoredSubtitle.title.y, 'subtitles return visibly above the deck after collapsing');
+    assert.ok(restoredSubtitle.subtitle.y >= restoredSubtitle.topBar.bottom && restoredSubtitle.subtitle.bottom <= restoredSubtitle.timeline.y, 'subtitles return visibly above the deck after collapsing');
     assert.equal(collapsed.focused, '暂停');
     await f.page.keyboard.press('Escape');
     assert.equal((await state(f.page)).visibleControls, false, 'second Back returns to video');
@@ -1416,10 +1418,10 @@ if (!baseline) {
     await openControls(f.page); await f.page.locator('.player-author-followers').waitFor();
     const layout = await f.page.evaluate(() => {
       const rect = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
-      return { name: rect('.player-author-name'), followers: rect('.player-author-followers'), title: rect('.player-title'), subtitle: rect('.subtitle-text') };
+      return { name: rect('.player-author-name'), followers: rect('.player-author-followers'), title: rect('.player-title'), topBar: rect('.player-top-bar'), clock: rect('.player-top-clock'), timeline: rect('.player-timeline-meta'), subtitle: rect('.subtitle-text') };
     });
-    assert.ok(layout.name.right <= layout.followers.left && layout.followers.right <= 1280, 'long author leaves followers visible beside its name');
-    assert.ok(layout.subtitle.top >= 0 && layout.subtitle.bottom <= layout.title.top, 'large text subtitles stay above title');
+    assert.ok(layout.name.right <= layout.followers.left && layout.followers.right <= layout.clock.left && layout.clock.right <= 1280, 'long author leaves followers and wall clock visible');
+    assert.ok(layout.subtitle.top >= layout.topBar.bottom && layout.subtitle.bottom <= layout.timeline.top, 'large text subtitles stay between top bar and timeline');
     await shot(f, 'after-long-author-720-' + background);
   });
 
@@ -1430,11 +1432,12 @@ if (!baseline) {
     await f.page.waitForTimeout(350);
     const s = await state(f.page);
     const railFrame = await f.page.locator('.comment-rail-body').evaluate(el => { const r = el.parentElement.getBoundingClientRect(); return { left: r.left, top: r.top, bottom: r.bottom }; });
+    assert.ok(s.topBar.x >= 0 && s.topBar.y >= 0 && s.topBar.right <= railFrame.left && s.clock.right <= railFrame.left, 'top bar and clock stay inside narrowed video area');
     assert.ok(s.controls.x >= 0 && s.controls.y >= 0 && s.controls.right <= railFrame.left && s.controls.visibleBottom <= 720 && s.buttons.bottom <= 720, 'controls stay inside narrowed video area');
     assert.ok(s.video.x >= 0 && s.video.y >= 0 && s.video.right <= railFrame.left && s.video.bottom <= 720, 'video fits the left area without crossing the comment rail');
     assert.ok(Math.abs(s.video.width / s.video.height - 16 / 9) < .001, 'comment rail keeps the video at 16:9');
     assert.ok(railFrame.top >= 0 && railFrame.bottom <= 720, 'comment rail fits actual 720p viewport');
-    assert.ok(s.subtitle.y >= 0 && s.subtitle.bottom <= s.title.y, 'narrow large-text control deck does not push subtitles above screen or into title');
+    assert.ok(s.subtitle.y >= s.topBar.bottom && s.subtitle.bottom <= s.timeline.y, 'narrow large-text control deck does not push subtitles into top bar or timeline');
     assert.ok(s.subtitle.x >= 0 && s.subtitle.right <= railFrame.left, 'comment rail does not cover any part of subtitle text');
     await shot(f, 'after-720-large-comment-rail');
     await f.page.keyboard.press('Escape');
@@ -1445,6 +1448,28 @@ if (!baseline) {
     await focusPrimary(f.page,'play');
     const button = await f.page.locator('.player-btn.focused').boundingBox();
     assert.ok(button.x >= 0 && button.y >= 0 && button.x + button.width <= 1280 && button.y + button.height <= 720);
+  });
+
+  await run('top header metadata, wall clock and NerdInfo placement', { background: 'dark', nerdInfo: true }, async f => {
+    await openControls(f.page);
+    const s = await state(f.page);
+    assert.equal(await f.page.locator('.player-controls-vod .player-title, .player-controls-vod .player-author-meta').count(), 0, 'metadata moved out of bottom deck');
+    assert.equal(await f.page.locator('.player-top-bar .player-title').count(), 1);
+    assert.equal(await f.page.locator('.player-top-bar .player-author-meta').count(), 1);
+    assert.match(s.clockText, /^\d{2}:\d{2}$/, 'wall clock shows HH:MM');
+    assert.match(s.clockEndText, /\d{2}:\d{2}/, 'estimated end time shows HH:MM');
+    assert.ok(s.topBar.y >= 0 && s.topBar.bottom < s.controls.y, 'top header sits at top above bottom controls');
+    assert.ok(s.clock.x >= s.title.x && s.clock.right <= 1920 && s.clockEnd.y >= s.clock.bottom - 1, 'clock sits cleanly in top-right');
+    const metaRight = await f.page.locator('.player-top-meta').evaluate(el => el.getBoundingClientRect().right);
+    assert.ok(metaRight <= s.clock.x, 'top-left metadata does not overlap top-right clock');
+    const nerd = await f.page.locator('.nerd-info').boundingBox();
+    assert.ok(nerd.y >= s.topBar.bottom, 'NerdInfo clears top header while controls are open');
+    await f.page.keyboard.press('ArrowDown');
+    await f.page.waitForFunction(() => document.querySelector('.player-top-bar')?.classList.contains('hidden'));
+    await f.page.keyboard.press('Escape');
+    await f.page.waitForFunction(() => !document.querySelector('.player-top-bar')?.classList.contains('hidden'));
+    await f.page.keyboard.press('Escape');
+    await f.page.waitForFunction(() => document.querySelector('.player-top-bar')?.classList.contains('hidden'));
   });
 }
 

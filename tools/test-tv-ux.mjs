@@ -273,6 +273,18 @@ await test('native search editing keeps Backspace and caret arrows', async ({ pa
   await page.keyboard.press('ArrowLeft'); await page.keyboard.type('X');
   assert.equal(await page.locator('.search-input').inputValue(), 'aXb');
 });
+await test('committed Chinese search shows results without Enter or losing the keyboard', async ({ page }) => {
+  await ready(page); await page.locator('.sidebar-item').filter({ hasText: '搜索' }).click();
+  const input = page.locator('.search-input');
+  await input.click(); await input.dispatchEvent('compositionstart');
+  await input.fill('电影'); await page.waitForTimeout(1100);
+  assert.equal(await page.locator('.search-results-grid').count(), 0);
+  await input.dispatchEvent('compositionend', { data: '电影' });
+  await page.locator('.search-results-grid .video-card').first().waitFor();
+  assert.ok(await input.evaluate(el => el === document.activeElement));
+  await page.locator('.search-submit').click();
+  await page.waitForFunction(() => JSON.parse(localStorage.bili_searchHistory || '[]').includes('电影'));
+});
 await test('feed failure offers a focusable retry', async ({ page }) => {
   await page.waitForTimeout(1100);
   assert.equal(await page.getByText('重试', { exact: true }).count(), 1);
@@ -371,6 +383,25 @@ await test('slow content never steals focus after navigating away', async ({ pag
   assert.ok((await page.locator('.video-card').first().innerText()).includes('热门'));
   assert.equal(await focused(page), 'content-0-0');
 }, { feedDelay: 1600 });
+await test('sort focus searches immediately and ignores a late previous order', async ({ page }) => {
+  const orders = [];
+  await page.route('**/search/type?**', async route => {
+    const order = new URL(route.request().url()).searchParams.get('order');
+    orders.push(order);
+    if (order === 'click') await new Promise(resolve => setTimeout(resolve, 650));
+    await route.fulfill({ json: { code: 0, data: { result: items(order || '综合', 12) } } });
+  });
+  await ready(page); await page.locator('.sidebar-item').filter({ hasText: '搜索' }).click();
+  await page.locator('.search-input').fill('电影'); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('.search-results-grid .focused'));
+  for (const key of ['ArrowUp', 'ArrowRight', 'ArrowRight']) await page.keyboard.press(key);
+  await page.waitForFunction(() => document.querySelector('.video-card-title')?.textContent.startsWith('pubdate'));
+  await page.waitForTimeout(750);
+  assert.deepEqual(orders, ['', 'click', 'pubdate']);
+  assert.ok((await page.locator('.video-card-title').first().innerText()).startsWith('pubdate'));
+  assert.equal(await focused(page), 'content-1-2');
+});
+
 await test('latest search wins even if an older response arrives last', async ({ page }) => {
   await ready(page); await page.locator('.sidebar-item').filter({ hasText: '搜索' }).click();
   const input = page.locator('.search-input');
@@ -384,7 +415,7 @@ await test('search network failures have their own retry state', async ({ page }
   await ready(page); await page.locator('.sidebar-item').filter({ hasText: '搜索' }).click();
   await page.locator('.search-input').fill('网络失败'); await page.keyboard.press('Enter');
   await page.getByText('搜索暂时不可用', { exact: true }).waitFor();
-  assert.equal(await focused(page), 'content-1-0');
+  assert.equal(await focused(page), 'content-2-0');
   assert.equal(await page.getByText('未找到相关视频').count(), 0);
 });
 await test('login isolates navigation and provides retry / cancel', async ({ page, calls }) => {

@@ -908,10 +908,10 @@ export async function getLivePlayback(roomId, qn, preferredFormat, avoidedHosts)
 
 // ============ Search ============
 
-export async function searchVideo(keyword, page, pageSize) {
+export async function searchVideo(keyword, page, pageSize, order = '') {
   return wbiFetch('/x/web-interface/search/type', {
     search_type: 'video', keyword: keyword, page: page || 1, page_size: pageSize || 20,
-    order: '', duration: 0, tids: 0,
+    order, duration: 0, tids: 0,
   });
 }
 

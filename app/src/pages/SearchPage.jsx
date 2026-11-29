@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { searchVideo, searchSuggest, getHotSearches } from '../api/client';
 import { storage } from '../utils/storage';
-import { useFocusable, setFocus, getCurrentFocusId, registerFocusable, unregisterFocusable } from '../hooks/useFocus';
+import { useFocusable, setFocus, onFocusChange, getCurrentFocusId, registerFocusable, unregisterFocusable } from '../hooks/useFocus';
 import VideoCard from '../components/VideoCard';
 import Icon from '../components/Icon';
 import PageState, { GridSkeleton } from '../components/PageState';
@@ -23,6 +23,33 @@ const RecItem = React.memo(function RecItem({ id, row, col = 0, icon, rank, labe
     </div>
   );
 });
+
+async function fetchSearchPage(query, page, order) {
+  const res = await searchVideo(query, page, 20, order);
+  if (res?.code !== 0 || !res.data) throw new Error('Search failed');
+  const items = (res?.data?.result || []).map(item => ({
+        ...item,
+        title: item.title?.replace(/<[^>]+>/g, '') || '',
+        pic: item.pic,
+        bvid: item.bvid,
+        owner: { name: item.author },
+        stat: { view: item.play },
+        duration: item.duration,
+      }));
+  const pages = Number(res.data.numPages);
+  return { items, more: pages > 0 ? page < pages : items.length >= 20 };
+}
+
+const sortOptions = [['', '综合排序'], ['click', '最多播放'], ['pubdate', '最新发布']];
+
+function SortButton({ index, selected, onSelect }) {
+  const id = 'content-1-' + index;
+  const { props } = useFocusable({ id, row: 1, col: index, onSelect });
+  useLayoutEffect(() => onFocusChange(focused => {
+    if (focused === id) onSelect();
+  }), [id, onSelect]);
+  return <button type="button" {...props} aria-pressed={selected} className="tv-action search-sort">{t(sortOptions[index][1])}</button>;
+}
 
 export default function SearchPage({ onPlayVideo }) {
   const RESULT_COLS = Math.min(4, Math.max(2, storage.getSettings().gridCols || 3));
@@ -65,34 +92,38 @@ export default function SearchPage({ onPlayVideo }) {
     return () => { alive = false; };
   }, []);
 
-  const doSearch = useCallback(async (term) => {
+  const [nextPage, setNextPage] = useState(null);
+  const [moreStatus, setMoreStatus] = useState('');
+  const pageLock = useRef(null);
+  const scrollRef = useRef(null);
+  const [order, setOrder] = useState('');
+  const activeOrder = useRef('');
+  const [composing, setComposing] = useState(false);
+  const doSearch = useCallback(async (term, preview = false, requestedOrder = order) => {
     const q = (term != null ? term : keywordRef.current).trim();
     if (!q) return;
     const requestId = ++requestRef.current;
+    pageLock.current = null;
+    setNextPage(null);
+    setMoreStatus('');
     lastSearchedRef.current = q;
     setKeyword(q);
     setLoading(true);
     setError(false); setResults([]);
     setMode('results');
     setSuggestions([]);
-    storage.addSearchHistory(q);
-    setHistory(storage.getSearchHistory());
-    if (inputRef.current) { try { inputRef.current.blur(); } catch (e) { /* ignore */ } }
-    setFocus('content-0-0');
+    if (!preview) {
+      storage.addSearchHistory(q);
+      setHistory(storage.getSearchHistory());
+      inputRef.current?.blur();
+      setFocus('content-0-0');
+    }
     let items = [];
     try {
-      const res = await searchVideo(q);
+      const page = await fetchSearchPage(q, 1, requestedOrder);
       if (requestId !== requestRef.current) return;
-      if (res?.code && res.code !== 0) throw new Error(res.message || String(res.code));
-      items = (res?.data?.result || []).map(item => ({
-        ...item,
-        title: item.title?.replace(/<[^>]+>/g, '') || '',
-        pic: item.pic,
-        bvid: item.bvid,
-        owner: { name: item.author },
-        stat: { view: item.play },
-        duration: item.duration,
-      }));
+      items = page.items;
+      setNextPage(page.more ? 2 : null);
       setResults(items);
     } catch (err) {
       if (requestId !== requestRef.current) return;
@@ -100,15 +131,83 @@ export default function SearchPage({ onPlayVideo }) {
       setResults([]);
       setError(true);
     }
-    resultFocusRef.current = getCurrentFocusId() === 'content-0-0';
+    resultFocusRef.current = !preview && getCurrentFocusId() === 'content-0-0';
     setLoading(false);
-  }, []);
+  }, [order]);
 
   useEffect(() => {
     if (loading || mode !== 'results' || !resultFocusRef.current) return;
     resultFocusRef.current = false;
-    if (getCurrentFocusId() === 'content-0-0') setFocus(results.length || error ? 'content-1-0' : 'content-0-0');
+    if (getCurrentFocusId() === 'content-0-0') setFocus(results.length || error ? 'content-2-0' : 'content-0-0');
   }, [loading, mode, results, error]);
+
+  useEffect(() => {
+    const q = keyword.trim();
+    if (composing || !q || mode !== 'browse') return;
+    const timer = setTimeout(() => {
+      if (getCurrentFocusId() === 'content-0-0') doSearch(q, true);
+    }, 900);
+    return () => clearTimeout(timer);
+  }, [keyword, composing, mode, doSearch]);
+
+  const loadMore = useCallback(async () => {
+    if (!nextPage || pageLock.current !== null) return;
+    const generation = requestRef.current;
+    pageLock.current = generation;
+    setMoreStatus('正在加载更多…');
+    try {
+      const page = await fetchSearchPage(lastSearchedRef.current, nextPage, order);
+      if (generation !== requestRef.current) return;
+      const seen = new Set(results.map(v => v.bvid || v.aid));
+      const fresh = page.items.filter(v => {
+        const id = v.bvid || v.aid;
+        if (seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      });
+      setResults(results.concat(fresh));
+      setNextPage(page.more && page.items.length ? nextPage + 1 : null);
+      setMoreStatus('');
+    } catch {
+      if (generation === requestRef.current) setMoreStatus('重试');
+    } finally {
+      if (pageLock.current === generation) pageLock.current = null;
+    }
+  }, [nextPage, order, results]);
+
+  useEffect(() => {
+    if (mode !== 'results' || !nextPage || moreStatus || loading) return;
+    const root = scrollRef.current;
+    const card = root?.querySelector('.search-results-grid > :last-child');
+    if (!card) return;
+    if (typeof IntersectionObserver === 'function') {
+      const observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.intersectionRatio > 0)) loadMore();
+      }, { root, threshold: [0, 0.001] });
+      observer.observe(card);
+      return () => observer.disconnect();
+    }
+    let frame = 0;
+    const check = () => {
+      frame = 0;
+      const row = card.getBoundingClientRect();
+      const viewport = root.getBoundingClientRect();
+      if (row.top < viewport.bottom && row.bottom > viewport.top) loadMore();
+    };
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(check);
+    };
+    schedule();
+    root.addEventListener('scroll', schedule);
+    window.addEventListener('resize', schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      root.removeEventListener('scroll', schedule);
+      window.removeEventListener('resize', schedule);
+    };
+  }, [mode, nextPage, moreStatus, loading, loadMore]);
+
+  const submit = useFocusable({ id: 'content-0-1', row: 0, col: 1, onSelect: () => doSearch() });
 
   // Debounced autocomplete as the user types / dictates.
   const suggestTimer = useRef(null);
@@ -132,8 +231,8 @@ export default function SearchPage({ onPlayVideo }) {
   }, []);
 
   const onInputKeyDown = useCallback((e) => {
+    if (composing || e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Enter') {
-      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
       e.preventDefault();
       e.nativeEvent.stopImmediatePropagation?.();
       if (e.repeat || e.nativeEvent.repeat) return;
@@ -144,7 +243,7 @@ export default function SearchPage({ onPlayVideo }) {
       if (inputRef.current) { try { inputRef.current.blur(); } catch (err) { /* ignore */ } }
       setFocus('content-1-0');
     }
-  }, [doSearch]);
+  }, [doSearch, composing]);
 
   const clearHistory = useCallback(() => {
     storage.clearSearchHistory();
@@ -160,7 +259,7 @@ export default function SearchPage({ onPlayVideo }) {
       { title: t('搜索历史'), items: historyItems }];
 
   return (
-    <div className="search-container" style={{ overflowY: 'auto' }}>
+    <div ref={scrollRef} className="search-container" style={{ overflowY: 'auto' }}>
       <header className="page-heading"><h1>{t('搜索')}</h1></header>
 
       <div className="search-bar"><Icon name="search" size={30} />
@@ -173,18 +272,29 @@ export default function SearchPage({ onPlayVideo }) {
           placeholder={t('搜索视频、UP 主')}
           aria-label={t('搜索视频、UP 主')}
           onChange={onInputChange}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={() => setComposing(false)}
           onKeyDown={onInputKeyDown}
           onFocus={() => { requestRef.current++; setLoading(false); setMode('browse'); setFocus('content-0-0'); }}
         />
+        <button type="button" {...submit.props} className="tv-action search-submit">{t('搜索')}</button>
       </div>
       <p className="search-help">{t('按确认输入，支持系统键盘与语音输入')}</p>
 
+      {mode === 'results' && <div className="search-sorts" role="group" aria-label={t('搜索结果')}>
+        {sortOptions.map(([value], index) => <SortButton key={value} index={index} selected={order === value}
+          onSelect={() => {
+            if (activeOrder.current === value) return;
+            activeOrder.current = value;
+            setOrder(value);
+            doSearch(keyword, true, value);
+          }} />)}
+      </div>}
       {loading ? (
         <GridSkeleton cols={RESULT_COLS} />
       ) : mode === 'results' ? (
-        error ? <PageState row={1} title={t('搜索暂时不可用')} description={t('请检查网络连接后重试')} action={t('重试')} onAction={() => doSearch(lastSearchedRef.current)} /> : results.length > 0 ? (
+        error ? <PageState row={2} title={t('搜索暂时不可用')} description={t('请检查网络连接后重试')} action={t('重试')} onAction={() => doSearch(lastSearchedRef.current)} /> : results.length > 0 ? (
           <div style={{ marginTop: 18 }}>
-            <div style={{ fontSize: 'calc(18px * var(--ui-scale))', color: '#aaa', margin: '0 4px 14px' }}>{t('搜索结果')}</div>
             <div className={`search-results-grid cols-${RESULT_COLS}`} style={{
               display: 'grid',
               gridTemplateColumns: `repeat(${RESULT_COLS}, 1fr)`,
@@ -193,16 +303,24 @@ export default function SearchPage({ onPlayVideo }) {
             }}>
               {results.map((v, i) => (
                 <VideoCard
+                  cols={RESULT_COLS}
                   key={v.bvid || i}
                   video={v}
-                  focusId={`content-${1 + Math.floor(i / RESULT_COLS)}-${i % RESULT_COLS}`}
-                  row={1 + Math.floor(i / RESULT_COLS)}
+                  focusId={`content-${2 + Math.floor(i / RESULT_COLS)}-${i % RESULT_COLS}`}
+                  row={2 + Math.floor(i / RESULT_COLS)}
                   col={i % RESULT_COLS}
                   group="content"
+                  onNavigate={moreStatus === '重试' && Math.floor(i / RESULT_COLS) === Math.floor((results.length - 1) / RESULT_COLS) ? direction => {
+                    if (direction !== 'down') return;
+                    const origin = getCurrentFocusId();
+                    loadMore();
+                    return origin;
+                  } : undefined}
                   onSelect={onPlayVideo}
                 />
               ))}
             </div>
+            {moreStatus === '重试' ? <button className="tv-action" onClick={loadMore}>{t('重试')}</button> : moreStatus && <span role="status">{t(moreStatus)}</span>}
           </div>
         ) : (
           <div className="empty-state">{t('未找到相关视频')}</div>

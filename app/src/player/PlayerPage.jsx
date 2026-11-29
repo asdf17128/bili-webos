@@ -31,6 +31,7 @@ import { holdPrefetch } from '../utils/perfFlags';
 const perfNow = () => ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now());
 import TimedDanmakuLayer from './TimedDanmakuLayer';
 import PlayerTimeline from './PlayerTimeline';
+import PlayerWallClock from './PlayerWallClock';
 import PlayerPrimaryControls, { PlayerControlToast } from './PlayerPrimaryControls';
 import { createControlFocus } from './controlFocus';
 import { createRemoteRepeat } from './remoteRepeat';
@@ -72,7 +73,7 @@ function proxyImgRaw(url) {
 function proxyImg(url) {
   if (!url) return '';
   let u = url.startsWith('//') ? 'https:' + url : url;
-  if (u.includes('hdslb.com') && !u.includes('@')) u += '@672w_420h_1c.webp';
+  if ((u.includes('hdslb.com') || u.includes('://archive.biliimg.com/')) && !u.includes('@')) u += '@672w_420h_1c.webp';
   const base = mediaProxyBase();
   try {
     const parsed = new URL(u);
@@ -249,11 +250,11 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
     renderFocusIdx(next);
   }, [controlFocus]);
   const controlsTimer = useRef(null);
-  const controlsElRef = useRef(null), progressElRef = useRef(null);
+  const topBarElRef = useRef(null), controlsElRef = useRef(null), progressElRef = useRef(null);
   const shelfGestureUntilRef = useRef(0);
   const shelfWheelRef = useRef({ at: 0, target: 0, direction: 0, delta: 0 });
   const controlsPinnedRef = useRef(false), lastControlRef = useRef('play');
-  const [controlsGeometry, setControlsGeometry] = useState({ lift: 190, progressBottom: 104, previewBottom: 220 });
+  const [controlsGeometry, setControlsGeometry] = useState({ lift: 190, progressBottom: 104, previewBottom: 220, topBarBottom: 0 });
   const timeUpdateRef = useRef(null);
   const cidRef = useRef(null);
   const dolbyRuntimeRef = useRef(null);
@@ -2814,17 +2815,30 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
       const targetTranslate = shelf && !showRelated
         ? shelf.getBoundingClientRect().height - parseFloat(css.getPropertyValue('--preview-height')) : 0;
       const remaining = box.top - (page.top + el.offsetTop + targetTranslate);
-      const title = el.querySelector('.player-title');
-      const next = { previewBottom: Math.max(104, page.bottom - (title || el).getBoundingClientRect().top + remaining + 12),
+      const deckTopEl = el.querySelector('.player-timeline-meta') || progressEl || el;
+      const topEl = topBarElRef.current;
+      const topBarBottom = topEl && showControls && !showRelated
+        ? Math.max(0, topEl.getBoundingClientRect().bottom - page.top)
+        : 0;
+      const next = {
+        previewBottom: Math.max(104, page.bottom - deckTopEl.getBoundingClientRect().top + remaining + 12),
         lift: Math.max(0, page.bottom - box.top + remaining - 56 + 12),
-        progressBottom: Math.max(104, page.bottom - progressEl.getBoundingClientRect().top + remaining + 18) };
-      setControlsGeometry(previous => previous.lift === next.lift && previous.progressBottom === next.progressBottom && previous.previewBottom === next.previewBottom ? previous : next);
+        progressBottom: Math.max(104, page.bottom - progressEl.getBoundingClientRect().top + remaining + 18),
+        topBarBottom,
+      };
+      setControlsGeometry(previous => (
+        previous.lift === next.lift
+        && previous.progressBottom === next.progressBottom
+        && previous.previewBottom === next.previewBottom
+        && previous.topBarBottom === next.topBarBottom
+      ) ? previous : next);
     };
     measure();
     window.addEventListener('resize', measure);
     return () => window.removeEventListener('resize', measure);
   }, [showControls, showRelated, videoTitle, metaOwner, metaPubdate, argueMsg, aigcMsg, authorFollowers,
-    loggedIn, subTracks.length, follow.available, follow.label, showCommentRail, previewVideos.length, currentQuality, currentSpeed, subLan]);
+    loggedIn, subTracks.length, follow.available, follow.label, showCommentRail, previewVideos.length,
+    partsList.length, streamFormat.video, currentQuality, currentSpeed, subLan]);
 
   useEffect(() => { shelfWheelRef.current = { at: 0, target: 0, direction: 0, delta: 0 }; }, [showRelated, panelTab]);
 
@@ -2889,6 +2903,15 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
   }, [ended, showControls, showSubPanel, showQuality, hideControlsLater]);
 
   const settingsOpen = showPlayerSettings || showQuality || showSubPanel || showSpeedPanel || showDanmakuSettings;
+  const topBarVisible = showControls && !showRelated;
+  const currentPartIndex = isMultiP && partsList.length > 1
+    ? partsList.findIndex(p => p.cid === (cidRef.current || video?.cid))
+    : -1;
+  const partIndicator = currentPartIndex >= 0 ? `P${currentPartIndex + 1}/${partsList.length}` : '';
+  const playbackBadges = [
+    streamFormat.video ? { key: 'quality', label: streamFormat.video } : null,
+    currentSpeed !== 1 ? { key: 'speed', label: `${currentSpeed}x` } : null,
+  ].filter(Boolean);
 
   return (
     <div className="player-page player-page-vod" onMouseMove={handlePointerMove}
@@ -2897,7 +2920,8 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
           event.stopPropagation(); openControls();
         }
       }}>
-      {nerdInfo && <NerdInfo videoRef={videoRef} playerRef={shakaRef} transferRef={transferRef} audio={streamFormat.audio} />}
+      {nerdInfo && <NerdInfo videoRef={videoRef} playerRef={shakaRef} transferRef={transferRef} audio={streamFormat.audio}
+        topOffset={topBarVisible && controlsGeometry.topBarBottom > 88 ? Math.ceil(controlsGeometry.topBarBottom + 16) : undefined} />}
       <video ref={videoRef} className="player-video"
         style={showCommentRail ? { width: RAIL_VIDEO_WIDTH, height: RAIL_VIDEO_HEIGHT } : undefined} />
       {/* Same treatment as the live layout: 16:9 in a 1500-wide column leaves
@@ -3086,7 +3110,8 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
           // Frame size varies per video (160/480 wide). Cap upscaling at 1.5x —
           // a 160px frame stretched to 320px is visibly mushy (#11); large
           // 480px frames still downscale to a sharp 320px.
-          const SC = Math.min(320 / videoshot.w, 1.5, Math.max(48, window.innerHeight - controlsGeometry.previewBottom - 120) / videoshot.h);
+          const topReserve = Math.max(120, controlsGeometry.topBarBottom + 24);
+          const SC = Math.min(320 / videoshot.w, 1.5, Math.max(48, window.innerHeight - controlsGeometry.previewBottom - topReserve) / videoshot.h);
           thumb = {
             url: proxyImgRaw(videoshot.images[sheet]),
             w: Math.round(videoshot.w * SC), h: Math.round(videoshot.h * SC),
@@ -3185,22 +3210,34 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
         </div>
       )}
 
+      {/* Top header: video metadata on top-left, real-time wall clock on top-right */}
+      <header ref={topBarElRef}
+        className={`player-top-bar player-top-bar-vod${showCommentRail ? ' with-comment-rail' : ''}${topBarVisible ? '' : ' hidden'}`}
+        style={showCommentRail ? { right: RAIL_W } : undefined}
+        aria-hidden={!topBarVisible || undefined}>
+        <div className="player-top-meta">
+          <div className="player-title">{titleMT(cleanTitle(videoTitle))}</div>
+          {(metaOwner || partIndicator || metaPubdate > 0 || playbackBadges.length > 0 || argueMsg || aigcMsg) && (
+            <div className="player-author-meta">
+              {metaOwner && <span className="player-author-identity"><span className="player-author-name">{metaOwner}</span>
+                {authorFollowers != null && <span className="player-author-followers">{t('{n}粉丝', { n: formatCount(authorFollowers) })}</span>}
+              </span>}
+              {partIndicator && <span className="player-part-meta">{partIndicator}</span>}
+              {metaPubdate > 0 && <span className="player-publish-meta">{new Date(metaPubdate * 1000).toLocaleDateString('zh-CN')}</span>}
+              {playbackBadges.map(badge => <span key={badge.key} className="player-status-pill">{badge.label}</span>)}
+              {/* Declarations as plain meta (owner: 常规展示,不要显眼) — same
+                  gray, dot-separated like the rest of the line. */}
+              {argueMsg && <span className="player-disclaimer">{titleMT(argueMsg)}</span>}
+              {aigcMsg && <span className="player-disclaimer">{titleMT(aigcMsg)}</span>}
+            </div>
+          )}
+        </div>
+        <PlayerWallClock visible={topBarVisible} videoRef={videoRef} speed={currentSpeed} showEndTime={!ended} className="player-top-clock" />
+      </header>
+
       {/* Controls bar */}
       <div ref={controlsElRef} className={`player-controls player-controls-vod ${showCommentRail ? 'with-comment-rail' : ''} ${showRelated || previewVideos.length > 0 ? 'has-recommendations' : ''} ${showRelated ? 'recommendations-open' : ''} ${showControls ? '' : 'hidden'}`} style={showCommentRail ? { right: RAIL_W } : undefined}>
         <div className="player-control-deck">
-        <div className="player-title">{titleMT(cleanTitle(videoTitle))}</div>
-        {(metaOwner || metaPubdate > 0 || argueMsg || aigcMsg) && (
-          <div className="player-author-meta">
-            {metaOwner && <span className="player-author-identity"><span className="player-author-name">{metaOwner}</span>
-              {authorFollowers != null && <span className="player-author-followers">{t('{n}粉丝', { n: formatCount(authorFollowers) })}</span>}
-            </span>}
-            {metaPubdate > 0 && <span className="player-publish-meta">{new Date(metaPubdate * 1000).toLocaleDateString('zh-CN')}</span>}
-            {/* Declarations as plain meta (owner: 常规展示,不要显眼) — same
-                gray, dot-separated like the rest of the line. */}
-            {argueMsg && <span className="player-disclaimer">{titleMT(argueMsg)}</span>}
-            {aigcMsg && <span className="player-disclaimer">{titleMT(aigcMsg)}</span>}
-          </div>
-        )}
         <PlayerTimeline videoRef={videoRef} visible={showControls} chapters={chapters} scrubTarget={scrubTarget}
           progressElRef={progressElRef} queueOrApplySeek={queueOrApplySeek} hideControlsLater={hideControlsLater} />
         <PlayerPrimaryControls controlFocus={controlFocus} focusArea={focusArea} CONTROLS={CONTROLS}

@@ -4,7 +4,7 @@ import { cdnHostOf } from './cdn';
 
 // Mounted only when opted in: no polling or overlay while disabled. Native
 // HLS does not expose reliable transfer totals/codecs; never invent estimates.
-export default function NerdInfo({ videoRef, playerRef, transferRef, audio }) {
+export default function NerdInfo({ videoRef, playerRef, transferRef, audio, topOffset }) {
   const [info, setInfo] = useState({});
   useEffect(() => {
     let previousBytes = transferRef?.current.bytes || 0, previousTime = performance.now();
@@ -29,7 +29,7 @@ export default function NerdInfo({ videoRef, playerRef, transferRef, audio }) {
     return () => clearInterval(timer);
   }, [videoRef, playerRef, transferRef]);
   const unknown = '—';
-  return <aside className="nerd-info" aria-label={t('Nerd 信息')}>
+  return <aside className="nerd-info" aria-label={t('Nerd 信息')} style={topOffset ? { top: topOffset } : undefined}>
     <strong>{t('Nerd 信息')}</strong>
     <div>{t('分辨率')}：{info.width ? `${info.width} × ${info.height}` : unknown}{info.fps ? ` · ${info.fps} fps` : ''}</div>
     <div>{t('视频编码')}：{info.video || unknown}</div>

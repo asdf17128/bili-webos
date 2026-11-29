@@ -114,13 +114,13 @@ function applyFocus(newId) {
 
   // Remove focus from previous element
   if (prevId) {
-    const prevEl = document.querySelector(`[data-focus-id="${prevId}"]`);
+    const prevEl = elOf(prevId);
     if (prevEl) prevEl.classList.remove('focused');
   }
 
   // Add focus to new element
   if (newId) {
-    const newEl = document.querySelector(`[data-focus-id="${newId}"]`);
+    const newEl = elOf(newId);
     if (newEl) {
       newEl.classList.add('focused');
       // Don't scroll for a pointer-hover focus — that's the edge-scroll loop (#11).
@@ -153,7 +153,7 @@ export function registerFocusable(id, data) {
   // A replaced control may render using the previous control's focus ID,
   // before its layout cleanup clears that ID. Reconcile the newly committed
   // element so a reused grid/footer ID cannot leave a second painted ring.
-  const element = document.querySelector(`[data-focus-id="${id}"]`);
+  const element = elOf(id);
   if (element) {
     if (currentFocusId === id) element.classList.add('focused');
     else element.classList.remove('focused');
@@ -277,7 +277,10 @@ export function setCustomKeyHandler(handler) { customKeyHandler = handler; }
 // 没传的项行为一个字节都不变(仍然 keydown 即触发 onSelect)。
 const HOLD_MS = 800;   // 比播放器三连的 2s 短:移除是轻量操作,不需要那么强的确认
 let hold = { id: null, timer: null, fired: false };
-const elOf = (id) => document.querySelector(`[data-focus-id="${id}"]`);
+function elOf(id) {
+  const el = focusRegistry.get(id)?.elementRef?.current;
+  return el || document.querySelector(`[data-focus-id="${id}"]`);
+}
 
 function clearHold() {
   if (hold.timer) clearTimeout(hold.timer);
@@ -486,6 +489,7 @@ export function initKeyboardNav() {
 
 // Hook: registers element, NO re-renders on focus change
 export function useFocusable({ id, row = 0, col = 0, group = 'content', onSelect, onLongPress, onNavigate }) {
+  const elementRef = useRef(null);
   const onSelectRef = useRef(onSelect);
   onSelectRef.current = onSelect;
   const onLongPressRef = useRef(onLongPress);
@@ -501,7 +505,7 @@ export function useFocusable({ id, row = 0, col = 0, group = 'content', onSelect
   // only to lose its target when that button's passive cleanup finally runs.
   useLayoutEffect(() => {
     registerFocusable(id, {
-      row, col, group,
+      row, col, group, elementRef,
       onSelect: () => onSelectRef.current?.(),
       onLongPress: hasLongPress ? () => onLongPressRef.current?.() : undefined,
       onNavigate: direction => onNavigateRef.current?.(direction),
@@ -530,6 +534,7 @@ export function useFocusable({ id, row = 0, col = 0, group = 'content', onSelect
   return {
     isFocused: currentFocusId === id, // Only accurate at render time, not reactive
     props: {
+      ref: elementRef,
       'data-focus-id': id,
       onClick: handleClick,
       onMouseEnter: handleMouseEnter,

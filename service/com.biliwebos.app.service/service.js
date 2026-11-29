@@ -239,6 +239,7 @@ function isAllowedHost(host) {
     'api.bilibili.com', 'passport.bilibili.com', 'api.live.bilibili.com',
     's.search.bilibili.com', // search suggestions (keyword autocomplete)
     's1.hdslb.com', 'i0.hdslb.com', 'i1.hdslb.com', 'i2.hdslb.com',
+    'archive.biliimg.com', // public search result covers
     'comment.bilibili.com',
     // Subtitle machine translation (free gtx endpoint). NOT a bilibili host:
     // isBiliHost() below must stay false for it so no cookies leak there.

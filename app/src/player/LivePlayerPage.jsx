@@ -9,6 +9,8 @@ import { setCustomKeyHandler } from '../hooks/useFocus';
 import { shouldStepDown, nextQn } from './liveQnLadder';
 import { rewriteCastUrl } from '../utils/casturl';
 import LiveDanmakuLayer from './LiveDanmakuLayer';
+import PlayerWallClock from './PlayerWallClock';
+import './playerControls.css';
 import { t } from '../i18n';
 
 const CHAT_W = 420;                       // YouTube-TV-ish chat rail width
@@ -24,7 +26,7 @@ export default function LivePlayerPage({ room, onBack }) {
   const [showInfo, setShowInfo] = useState(true);
   const [danmakuSettings, setDanmakuSettings] = useState(() => storage.getSettings());
   const [showDanmakuSettings, setShowDanmakuSettings] = useState(false);
-  const [danmakuEnabled, setDanmakuEnabled] = useState(storage.getSettings().danmaku !== false);
+  const [danmakuEnabled, setDanmakuEnabled] = useState(() => danmakuSettings.danmaku !== false);
   const infoTimer = useRef(null);
   const dmLayerRef = useRef(null);
   const hlsRef = useRef(null);   // dev-only hls.js instance
@@ -529,6 +531,9 @@ export default function LivePlayerPage({ room, onBack }) {
     infoTimer.current = setTimeout(() => setShowInfo(false), 3000);
   };
 
+  const topBarVisible = showInfo || showControls;
+  const rightInset = interactOn ? CHAT_W : 0;
+
   return (
     <div className="player-page"
       onMouseMove={showInfoBriefly}
@@ -576,25 +581,27 @@ export default function LivePlayerPage({ room, onBack }) {
         </div>
       )}
 
-      {showInfo && (
-        <div style={{
-          position: 'absolute', top: 0, left: 0, right: 0,
-          background: 'linear-gradient(rgba(0,0,0,0.8), transparent)',
-          padding: '30px 60px', zIndex: 30,
-          transition: 'opacity 0.3s ease',
-        }}>
-          <div style={{ fontSize: 28, color: '#fff', fontWeight: 600 }}>{room.title}</div>
-          <div style={{ fontSize: 20, color: '#aaa', marginTop: 8 }}>
-            {room.owner?.name || ''} · {t('直播中')}
-          </div>
-          <div style={{ fontSize: 16, color: '#888', marginTop: 6, display: 'flex', gap: 18 }}>
-            <span>{t('OK 键：弹幕')} {danmakuEnabled ? t('开') : t('关')}</span>
-            <span>{t('↑ 控制栏')}</span>
-            {stats.watched > 0 && <span>👀 {formatCount(stats.watched)}</span>}
-            {stats.likes > 0 && <span>👍 {formatCount(stats.likes)}</span>}
+      <header
+        className={`player-top-bar player-top-bar-live${topBarVisible ? '' : ' hidden'}`}
+        style={rightInset ? { right: rightInset } : undefined}
+        aria-hidden={!topBarVisible || undefined}>
+        <div className="player-top-meta">
+          <div className="player-title">{room.title}</div>
+          <div className="player-author-meta">
+            {room.owner?.name && (
+              <span className="player-author-identity"><span className="player-author-name">{room.owner.name}</span></span>
+            )}
+            <span className="player-part-meta" style={{ color: '#fb7299' }}>● {t('直播中')}</span>
+            {stats.watched > 0 && <span className="player-publish-meta">👀 {formatCount(stats.watched)}</span>}
+            {stats.likes > 0 && <span className="player-publish-meta">👍 {formatCount(stats.likes)}</span>}
+            <span className="player-publish-meta" style={{ color: '#d1d5db' }}>{t('OK 键：弹幕')} {danmakuEnabled ? t('开') : t('关')}</span>
+            <span className="player-publish-meta" style={{ color: '#d1d5db' }}>{t('↑ 控制栏')}</span>
           </div>
         </div>
-      )}
+        <div className="player-top-right-live">
+          <PlayerWallClock visible={topBarVisible} showEndTime={false} className="player-top-clock" />
+        </div>
+      </header>
 
       {/* 聊天/互动面板 (YouTube TV 式): 视频左缩,面板占右,互不遮挡 */}
       {interactOn && (
@@ -688,9 +695,9 @@ export default function LivePlayerPage({ room, onBack }) {
       )}
 
       <div style={{
-        position: 'absolute', top: 20, right: 30,
+        position: 'absolute', top: 28, right: rightInset + 30,
         background: 'rgba(255,0,0,0.8)', color: '#fff',
-        padding: '4px 14px', borderRadius: 4, fontSize: 16, zIndex: 31,
+        padding: '4px 14px', borderRadius: 4, fontSize: 16, zIndex: 42,
       }}>
         LIVE
       </div>

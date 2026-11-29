@@ -17,11 +17,11 @@ const UI_SCALES = [
 ];
 
 export default function ConfigPage({ onLogout, user, loggingOut = false }) {
-  const [proxyUrl] = useState(storage.getProxyUrl());
+  const [proxyUrl] = useState(() => storage.getProxyUrl());
   const [updateMsg, setUpdateMsg] = useState('');
   const [hasUpdate, setHasUpdate] = useState(false);
   const checking = useRef(false);
-  const settings = storage.getSettings();
+  const [settings] = useState(() => storage.getSettings());
   const [gridCols, setGridCols] = useState(() => Math.min(4, Math.max(2, settings.gridCols || 3)));
   const [showDanmakuSettings, setShowDanmakuSettings] = useState(false);
   const [cdnRoute, setCdnRoute] = useState(() => settings.cdnRoute || 'auto');
@@ -183,7 +183,7 @@ export default function ConfigPage({ onLogout, user, loggingOut = false }) {
 
   // 界面字号(issue #22)。一个全局倍数,写进 <html> 的 --ui-scale;
   // 所有 font-size 都是 calc(基准 * var(--ui-scale))。只动字号不动布局。
-  const [uiScale, setUiScale] = useState(() => storage.getSettings().uiScale || 1);
+  const [uiScale, setUiScale] = useState(() => settings.uiScale || 1);
   const { props: uiScaleProps } = useFocusable({
     id: 'content-6-0', row: 6, col: 0, group: 'content',
     onSelect: () => openPicker(t('界面字号'), UI_SCALES.map(s => ({ v: s.v, label: t(s.label) })), uiScale, (v) => {
@@ -240,7 +240,7 @@ export default function ConfigPage({ onLogout, user, loggingOut = false }) {
   // Names stay endonyms (each language in itself) — standard for language
   // pickers, so users can find their way back from a language they can't read.
   const LANG_LABELS = { auto: t('自动'), zh: '中文', en: 'English', es: 'Español' };
-  const langPref = storage.getSettings().language || 'zh';
+  const langPref = settings.language || 'zh';
   // Label: the LOCALIZED word first + fixed "Language" as the wayfinding
   // anchor (deduped on the English UI, where they'd be identical).
   const LANG_ROW_LABEL = t('语言') === 'Language' ? 'Language' : `${t('语言')} / Language`;

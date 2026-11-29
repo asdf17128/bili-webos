@@ -798,6 +798,8 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
       // for 选集 and 续播), the title and the owner.
       let ugcPages = [];
       let ugcSeason = null;
+      let ugcViewPic = video.pic || '';
+      let ugcViewPubdate = video.pubdate || 0;
       if (!isBangumi) {
         const result = await activeResult(infoTask);
         if (result.error) throw result.error;
@@ -844,7 +846,8 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
           ownerName = ownerName || d.owner.name;
           if (d.owner.name) setMetaOwner(d.owner.name);
         }
-        if (d.pubdate) setMetaPubdate(d.pubdate);
+        if (d.pic) ugcViewPic = d.pic;
+        if (d.pubdate) { ugcViewPubdate = d.pubdate; setMetaPubdate(d.pubdate); }
         setArgueMsg((d.argue_info && d.argue_info.argue_msg) || '');
         setAigcMsg(''); // reset per video; player/v2 below repopulates
         // Cast can hand us an aid-only video (no bvid). Backfill bvid from the
@@ -1213,15 +1216,21 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
           parts = ugcPages.map(p => ({
             bvid: video.bvid, aid: videoAidRef.current, cid: p.cid, page: p.page,
             title: `P${p.page} ${p.part || ''}`.trim(), duration: p.duration,
-            pic: video.pic, owner: { name: ownerName || '' },
+            pic: ugcViewPic || video.pic,
+            owner: { name: ownerName || '', mid: ownerMid || undefined },
+            pubdate: ugcViewPubdate || 0,
           }));
           setPartsLabel(t('选集 · {n}P', { n: parts.length }));
         } else if (ugcSeason && (ugcSeason.sections || []).some(s => (s.episodes || []).length > 1)) {
           // 合集: separate videos (own bvid) grouped into a series.
           (ugcSeason.sections || []).forEach(sec => (sec.episodes || []).forEach(e => parts.push({
             bvid: e.bvid, aid: e.aid, cid: e.cid,
-            title: e.title, duration: e.arc?.duration, pic: e.arc?.pic || e.cover,
-            owner: { name: ownerName || '' },
+            title: e.title,
+            duration: e.arc?.duration ?? e.page?.duration,
+            pic: e.arc?.pic || e.cover || '',
+            owner: e.arc?.author?.name ? e.arc.author : { name: ownerName || '', mid: ownerMid || undefined },
+            stat: e.arc?.stat || e.stat,
+            pubdate: e.arc?.pubdate || e.arc?.ctime || e.pubdate || 0,
           })));
           setPartsLabel(t('合集 · {n}', { n: parts.length }));
         }
@@ -2111,7 +2120,9 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
           bvid: v.bvid,
           title: v.title,
           pic: v.pic,
+          duration: v.length,
           owner: { name: v.author, mid: v.mid },
+          stat: v.play != null ? { view: v.play } : undefined,
           pubdate: v.created,
         };
       });

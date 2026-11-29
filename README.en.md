@@ -42,6 +42,7 @@ Use BiliTV in **English, Español or 中文**. English and Spanish interfaces al
 ## What’s new in 2.7.0
 
 - **Split top player header & wall clock**: moves VOD title, creator/followers, multi-part badge, publish date, and quality/speed pills to a top-left bar with a live `HH:MM` clock and speed-adjusted end time on the top-right; aligns the live top header with the same clock while staying clear of the `LIVE` badge and chat rail, slimming down the bottom deck.
+- **Unified shelf cards & collection metadata**: extracts a shared `VideoCardView` across browse grids and player shelves, restoring publish dates, view counts, and durations on collection, multi-part, and creator submission cards.
 - **Search sorting, IME input & pagination**: adds instant Relevance / Most viewed / Newest sorting, refines Chinese IME commit behavior, adds a search button and load-more pagination, and fixes public search cover loading.
 - **UI & playback overhead reductions**: shares `IntersectionObserver` and progress subscriptions across cards, caches focus element refs, and stops subtitle rAF polling while paused.
 

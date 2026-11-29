@@ -13,7 +13,7 @@ const baseline = process.argv.includes('--baseline');
 const output = process.env.CONTROLS_OUTPUT || '/tmp/bili-player-controls';
 await mkdir(output, { recursive: true });
 const reports = [];
-const sourcePaths = ['app/src/player/controlTiming.js', 'app/src/utils/diagnosticReport.js', 'app/src/components/DiagPanel.jsx', 'app/src/player/progressReporter.js', 'app/src/player/remoteRepeat.js', 'app/src/player/PlayerPrimaryControls.jsx', 'app/src/player/controlFocus.js', 'app/src/player/PlayerTimeline.jsx', 'app/src/player/PlayerWallClock.jsx', 'app/src/player/wallClock.js', 'app/src/player/PlayerRecommendationGrid.jsx', 'app/src/player/TimedDanmakuLayer.jsx', 'app/src/player/useMediaClock.js', 'app/src/player/PlayerPage.jsx', 'app/src/player/adjacentVideo.js', 'app/src/player/SubtitleLayer.jsx', 'app/src/player/playerControls.css', 'app/src/player/PlayerMoreControls.jsx', 'app/src/player/playerMoreControls.css', 'app/src/components/Icon.jsx', 'app/src/i18n/en.js', 'app/src/i18n/es.js', 'app/src/styles.css', 'app/src/tv-design.css', 'app/src/hooks/useAuthorFollowers.js', 'app/src/utils/authorFollowers.js'];
+const sourcePaths = ['app/src/player/controlTiming.js', 'app/src/utils/diagnosticReport.js', 'app/src/components/DiagPanel.jsx', 'app/src/components/VideoCard.jsx', 'app/src/player/progressReporter.js', 'app/src/player/remoteRepeat.js', 'app/src/player/PlayerPrimaryControls.jsx', 'app/src/player/controlFocus.js', 'app/src/player/PlayerTimeline.jsx', 'app/src/player/PlayerWallClock.jsx', 'app/src/player/wallClock.js', 'app/src/player/PlayerRecommendationGrid.jsx', 'app/src/player/TimedDanmakuLayer.jsx', 'app/src/player/useMediaClock.js', 'app/src/player/PlayerPage.jsx', 'app/src/player/adjacentVideo.js', 'app/src/player/SubtitleLayer.jsx', 'app/src/player/playerControls.css', 'app/src/player/PlayerMoreControls.jsx', 'app/src/player/playerMoreControls.css', 'app/src/components/Icon.jsx', 'app/src/i18n/en.js', 'app/src/i18n/es.js', 'app/src/styles.css', 'app/src/tv-design.css', 'app/src/hooks/useAuthorFollowers.js', 'app/src/utils/authorFollowers.js'];
 const hashSources = () => Promise.all(sourcePaths.map(async path => [path, createHash('sha256').update(await readFile(path)).digest('hex')])).then(Object.fromEntries);
 const sources = await hashSources();
 if (process.env.CONTROLS_ANALYZE_ONLY) {
@@ -207,7 +207,20 @@ async function fixture(options = {}) {
     if (url.pathname.endsWith('/archive/relation') && options.interactions) return interactionReply('relation', { ...serverRelation });
     if (url.pathname.endsWith('/fav/folder/created/list-all') && options.interactions) return interactionReply('folders', { list: [{ id: 456, title: '合成收藏夹', fav_state: serverRelation.favorite ? 1 : 0 }] });
     if (url.pathname.endsWith('/fav/folder/created/list-all') && options.moreActions) data = { list: [{ id: 456, title: '合成收藏夹', fav_state: 0 }] };
-    if (url.pathname.endsWith('/view')) data = { aid: 100, bvid: 'BVControlsFixture', cid: 2, title: '山海之间，寻找生活的另一种可能 · 播放器控制栏测试', pages: [{ cid: 2 }], owner: { mid: 1, name: options.longName ? '一个名字非常长的合成测试创作者｜山海生活摄影记录者' : '合成测试 UP' }, pubdate: 1790323200, stat: { like: 5678, coin: 123, favorite: 890, reply: options.commentCount || 0 } };
+    if (url.pathname.endsWith('/view')) {
+      data = { aid: 100, bvid: 'BVControlsFixture', cid: 2, title: '山海之间，寻找生活的另一种可能 · 播放器控制栏测试', pages: [{ cid: 2 }], owner: { mid: 1, name: options.longName ? '一个名字非常长的合成测试创作者｜山海生活摄影记录者' : '合成测试 UP' }, pubdate: 1790323200, stat: { like: 5678, coin: 123, favorite: 890, reply: options.commentCount || 0 } };
+      if (options.collection) {
+        data.ugc_season = {
+          title: '合成测试合集',
+          sections: [{
+            episodes: [
+              { bvid: 'BVControlsFixture', aid: 100, cid: 2, title: '合集第 1 集 · 山海启程', arc: { pic: 'https://fixture.invalid/controls-cover-0.svg', duration: 600, pubdate: 1704067200, author: { mid: 1, name: '合成测试 UP' }, stat: { view: 45600 } } },
+              { bvid: 'BVControlsSeason2', aid: 101, cid: 3, title: '合集第 2 集 · 林间微光', arc: { pic: 'https://fixture.invalid/controls-cover-1.svg', duration: 725, pubdate: 1704153600, author: { mid: 1, name: '合成测试 UP' }, stat: { view: 32100 } } },
+            ],
+          }],
+        };
+      }
+    }
     if (url.pathname.endsWith('/relation/stat')) {
       calls.followers++;
       if (url.searchParams.get('vmid') !== '1') calls.contractErrors.push('follower request must use video author 1, not current account 123');
@@ -1470,6 +1483,34 @@ if (!baseline) {
     await f.page.waitForFunction(() => !document.querySelector('.player-top-bar')?.classList.contains('hidden'));
     await f.page.keyboard.press('Escape');
     await f.page.waitForFunction(() => document.querySelector('.player-top-bar')?.classList.contains('hidden'));
+  });
+
+  await run('collection shelf cards reuse shared VideoCard metadata including publish date', { collection: true }, async f => {
+    await openControls(f.page);
+    await f.page.keyboard.press('ArrowDown');
+    await f.page.locator('.player-controls.recommendations-open .related-card').first().waitFor();
+    await f.page.waitForTimeout(350);
+    const shelf = await f.page.evaluate(() => ({
+      activeTab: document.querySelector('.panel-tab-row > div')?.textContent?.trim() || '',
+      cards: [...document.querySelectorAll('.related-card')].map(card => ({
+        isVideoCard: card.classList.contains('video-card'),
+        title: card.querySelector('.video-card-title')?.textContent?.trim() || '',
+        author: card.querySelector('.video-card-author')?.textContent?.trim() || '',
+        stats: card.querySelector('.video-card-stats')?.textContent?.trim() || '',
+        duration: card.querySelector('.video-card-duration')?.textContent?.trim() || '',
+        badge: card.querySelector('.video-card-live')?.textContent?.trim() || '',
+      })),
+    }));
+    assert.equal(shelf.activeTab, '合集 · 2');
+    assert.equal(shelf.cards.length, 2);
+    assert.ok(shelf.cards.every(c => c.isVideoCard), 'collection cards reuse shared video-card markup');
+    assert.equal(shelf.cards[0].badge, '▶ 播放中');
+    assert.equal(shelf.cards[0].author, '合成测试 UP');
+    assert.match(shelf.cards[0].stats, /4\.6万播放.*2024-01-01/);
+    assert.equal(shelf.cards[0].duration, '10:00');
+    assert.equal(shelf.cards[1].badge, '');
+    assert.match(shelf.cards[1].stats, /3\.2万播放.*2024-01-02/);
+    assert.equal(shelf.cards[1].duration, '12:05');
   });
 }
 

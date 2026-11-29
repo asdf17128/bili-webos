@@ -8,6 +8,22 @@
 
 This log collects the release history previously included in the README. For earlier versions, see GitHub Releases. Unreleased entries describe the test branch, not the published package.
 
+## v2.7.0 — 2026-11-29
+
+- **播放控制栏上下分离与实时时钟**：点播页将标题、UP 主与粉丝数、多 P 序号、发布日期及画质／倍速状态移至左上角顶栏，右上角显示当前时间（`HH:MM`）与按倍速计算的预计结束时间；直播页顶栏同步统一并加入时钟，自动避让 `LIVE` 徽标与聊天竖栏，底部控制栏更精简并自动避让评论竖栏与 Nerd 信息。
+- **搜索排序、输入与翻页改进**：支持「综合排序 / 最多播放 / 最新发布」即时切换，完善中文输入法组合提交，新增搜索按钮与分页加载更多，并修复 `archive.biliimg.com` 公开搜索封面加载。
+- **浏览与播放细节性能减负**：视频卡片共享 `IntersectionObserver` 与进度订阅、焦点导航缓存元素引用、字幕层暂停时停止轮询刷新。
+
+部分旧电视在视频播放时仍可能出现控制栏响应延迟，正在通过 [#34](https://github.com/asdf17128/bili-webos/issues/34) 继续跟进。
+
+### English
+
+- **Split top player header & wall clock**: moves VOD title, creator/followers, multi-part badge, publish date, and quality/speed pills to a top-left bar with a live `HH:MM` clock and estimated finish time on the top-right; aligns the live player top header with the same clock while staying clear of the `LIVE` badge and chat rail, slimming down the bottom deck.
+- **Search sorting, IME input & pagination**: adds instant Relevance / Most viewed / Newest sorting, refines Chinese IME composition commit handling, adds a search button and load-more pagination, and fixes `archive.biliimg.com` search cover loading.
+- **UI & playback overhead reductions**: shares `IntersectionObserver` and progress subscriptions across cards, caches focus element refs, and pauses subtitle rAF polling when playback is paused.
+
+Some older TVs still experience delayed controls during video playback. Investigation continues in [#34](https://github.com/asdf17128/bili-webos/issues/34).
+
 ## v2.6.1 — 2026-11-15
 
 - **改善旧电视播放兼容性**：修复部分旧机型登录后无法播放、自动恢复未能生效的问题。

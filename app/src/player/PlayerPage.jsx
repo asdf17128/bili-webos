@@ -44,7 +44,7 @@ import { translateCues } from './subTranslate';
 import { createDmTranslator } from './dmTranslate';
 import { titleMT, useTitlesMT } from '../utils/titlemt';
 import { t, getLocale } from '../i18n';
-import { cdnHostOf, isBanned, onShakaRetry, playbackCdnUrls } from './cdn';
+import { cdnHostOf, isBanned, nativeRetryOrder, onShakaRetry, playbackCdnUrls } from './cdn';
 import { createAutoCdnRouter } from './cdnAuto';
 import { useUpFollow } from '../hooks/useUpFollow';
 import { useAuthorFollowers } from '../hooks/useAuthorFollowers';
@@ -121,6 +121,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
   const [nerdInfo] = useState(() => storage.getSettings().nerdInfo === true);
   const pendingMediaLoads = useRef(0);
   const cdnAutoRef = useRef(null);
+  const retryRouteRef = useRef(null);
   const [playing, setPlaying] = useState(false);
   const [streamFormat, setStreamFormat] = useState({ video: '', audio: '' });
   const probeRequestsRef = useRef(new Set());
@@ -701,7 +702,14 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
         }
         const alive = kept.filter(u => !isBanned(cdnHostOf(u)));
         request.uris = alive.length ? alive : kept;
-        if (type === 1) trace.request(request);
+        if (type === 1) {
+          const retry = retryRouteRef.current;
+          if (retry && request.uris[0] === retry.rejected) {
+            const backup = request.uris.find(uri => retry.alternatives.includes(uri));
+            if (backup) request.uris = [backup, ...request.uris.filter(uri => uri !== retry.rejected && uri !== backup), retry.rejected];
+          }
+          trace.request(request);
+        }
       });
       ne.addEventListener('retry', e => {
         const error = e.error || e.detail?.error;
@@ -1048,7 +1056,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
             // to their ending immediately after loading them from zero.
             resumeProgress = resumePosition(resumeProgress, dash.duration);
             const _tLoad = perfNow();
-            await activeResult(loadDash(player, dash, wantQn, resumeProgress, isActive, trace));
+            await activeResult(loadDash(player, dash, wantQn, resumeProgress, isActive, trace, { retryError: attempt === 1 ? lastErr : null }));
             mark('po-shaka', perfNow() - _tLoad);
             if (rung > 0) console.warn('[loadVideo] fell back to qn=' + fallbackQn + ' (top rep failed to load/decode)');
             loaded = true;
@@ -1310,6 +1318,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
       for (let index = 0; index < attempts.length; index++) {
         if (!isActive()) throw Object.assign(new Error('Load cancelled'), { code: 7000 });
         const attempt = attempts[index];
+        retryRouteRef.current = nativeRetryOrder(options.retryError, [representation, attempt.audioRepresentation], mediaProxyBase());
         const transform = !!(session && attempt.dolbyCodec);
         const runtime = dolbyRuntimeRef.current;
         const epoch = runtime?.begin(transform ? session : null);
@@ -2803,14 +2812,15 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
     if (!card) return;
     const measure = () => {
       const gap = parseFloat(getComputedStyle(grid).rowGap) || 24;
-      el.style.setProperty('--shelf-height', `${card.offsetHeight * 2 + gap + 20}px`);
+      const height = `${card.offsetHeight * 2 + gap + 20}px`;
+      if (el.style.getPropertyValue('--shelf-height') !== height) el.style.setProperty('--shelf-height', height);
     };
     measure();
     const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
     observer?.observe(card);
     window.addEventListener('resize', measure);
     return () => { observer?.disconnect(); window.removeEventListener('resize', measure); };
-  }, [previewVideos.length, panelTab, showCommentRail, showControls]);
+  }, [previewVideos.length, previewVideos[0], panelTab, showCommentRail]);
   // CSS determines the shelf height (including wrapped controls). Measure only
   // layout-changing states, not each playback tick, and keep captions/previews
   // above the real shelf at 720p as well as the TV's 1080p layout.

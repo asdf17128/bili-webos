@@ -101,3 +101,17 @@ test('paired scheduling and handler metrics stay numeric and bounded',()=>{
  const text=diagnosticReportText({...base,controls:{playing:{keys:2,timerMax:1200,timers:2,handlerMax:3,frameMax:1400},paused:{timerMax:Infinity,timers:999,handlerMax:-1}}});
  assert.match(text,/timerMax=1200 timers=2 handlerMax=3/);assert.doesNotMatch(text,/Infinity|timers=999|handlerMax=-1/);
 });
+
+test('issue 71: a terminal load error reaches the issue body even with zero retry events', async () => {
+  let startup;
+  const trace = createStartupTrace(value => { startup = value; });
+  const failure = { code: 1001, data: [mediaUrl, 403, secret, { Cookie: secret }, 1, mediaUrl] };
+  await assert.rejects(trace.measure('load', () => Promise.reject(failure)), err => err === failure);
+  trace.fail();
+  const body = new URL(diagnosticIssueUrl({ ...base, startup })).searchParams.get('body');
+  assert.match(body, /startup failed .*retries=0/);
+  assert.match(body, /stage load code=1001 reason=http http=403 request=media/);
+  assert.doesNotMatch(body + JSON.stringify(startup), /PRIVATE|192\.168|signed-secret|Cookie|https?:/);
+  assert.deepEqual(diagnosticError({code:1001, data:[secret,secret,secret,{},secret]}), {code:1001,reason:'http'});
+  assert.deepEqual(diagnosticError({code:1001, data:[secret,502,null,{},0]}), {code:1001,reason:'http',http:502,request:'manifest'});
+});

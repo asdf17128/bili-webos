@@ -74,7 +74,12 @@ export function createStartupTrace(publish, { now = clock, start = now() } = {})
         }
         return value;
       } catch (error) {
-        if (!dead) { s.errors++; const safe = diagnosticError(error); s.code = safe.code; s.reason = safe.reason; }
+        if (!dead) {
+          s.errors++;
+          const safe = diagnosticError(error);
+          s.code = safe.code; s.reason = safe.reason;
+          s.http = safe.http; s.request = safe.request;
+        }
         throw error;
       } finally {
         if (!dead) { s.end = elapsed(); s.ms += s.end - began; s.pending--; emit(); }

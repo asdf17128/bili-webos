@@ -65,6 +65,15 @@ export function describePlayResponse(response) {
 
 export function diagnosticError(error) {
   const rawCode = code(error?.code);
+  // Shaka BAD_HTTP_STATUS carries a signed URL, body and headers alongside
+  // the status and request type. Read only the two numeric slots.
+  if (rawCode === 1001 && Array.isArray(error.data)) {
+    const status = error.data[1], type = error.data[4];
+    const safe = { reason: 'http', code: rawCode };
+    if (Number.isInteger(status) && status >= 100 && status <= 599) safe.http = status;
+    if (type === 0 || type === 1) safe.request = type === 0 ? 'manifest' : 'media';
+    return safe;
+  }
   // Text is inspected for a category only, never copied into the report.
   const message = typeof error?.message === 'string' ? error.message.slice(0, 2048) : '';
   const http = /\bHTTP ([45]\d\d)\b/.exec(message);
@@ -80,6 +89,8 @@ function fields(row) {
   if (typeof row?.hasStream === 'boolean') out.hasStream = row.hasStream;
   if (typeof row?.voucher === 'boolean') out.voucher = row.voucher;
   if (REASONS.includes(row?.reason)) out.reason = row.reason;
+  if (Number.isInteger(row?.http) && row.http >= 100 && row.http <= 599) out.http = row.http;
+  if (['manifest', 'media'].includes(row?.request)) out.request = row.request;
   for (const key of ['ms', 'retries', 'attempts', 'errors']) {
     const value = number(row?.[key], 0, key === 'ms' ? 3600000 : 9999);
     if (value !== null) out[key] = value;
@@ -153,12 +164,17 @@ export function diagnosticReportText(input) {
     'route=' + r.route];
   for (const [mode, row] of Object.entries(r.controls || {})) lines.push('controls-' + mode + ': ' + Object.entries(row).map(([k,v]) => k + '=' + v).join(' '));
   if (r.qualitySwitch) lines.push('quality-switch: ' + Object.entries(r.qualitySwitch).map(([k, v]) => k + '=' + v).join(' '));
+  const startupLines = [];
+  if (r.startup) {
+    startupLines.push('startup ' + r.startup.state + ' ' + diagnosticDetail(r.startup));
+    for (const row of r.startup.stages) startupLines.push('stage ' + row.stage + ' ' + diagnosticDetail(row));
+  }
+  // Keep the failed startup in the QR even when later probes fill the report.
+  const failedStartup = r.startup?.state === 'failed';
+  if (failedStartup) lines.push(...startupLines);
   lines.push(...r.context);
   for (const row of r.checks) lines.push('[' + row.status + '] ' + row.stage + ' ' + diagnosticDetail(row));
-  if (r.startup) {
-    lines.push('startup ' + r.startup.state + ' ' + diagnosticDetail(r.startup));
-    for (const row of r.startup.stages) lines.push('stage ' + row.stage + ' ' + diagnosticDetail(row));
-  }
+  if (!failedStartup) lines.push(...startupLines);
   for (const e of r.errors) lines.push('error ' + diagnosticDetail(e));
   const bounded = [];
   for (const line of lines) {

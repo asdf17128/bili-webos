@@ -21,6 +21,13 @@ const stub = `class Player {
  if(window.__mode==='codec-fallback' && /codecs="hvc1/.test(mpd)){this.events.error({detail:{category:3,code:3016,severity:2}});throw Object.assign(new Error('HEVC decode failed'),{category:3});}
  if(window.__mode==='premium-fallback' && /codecs="(ec-3|fLaC)"/.test(mpd)) throw Object.assign(new Error('unsupported decoder'),{category:3});
  if(window.__mode==='dolby-fallback' && /codecs="dvh1/.test(mpd)) throw Object.assign(new Error('DV decoder failed'),{category:3}); if(window.__mode==='cancel') return new Promise((r,j)=>{this.reject=j});
+ if(window.__mode.startsWith('denied-segment-')){
+   const reps=new DOMParser().parseFromString(mpd,'application/xml').querySelectorAll('Representation');
+   const filtered=Array.from(reps,rep=>{const req={uris:Array.from(rep.querySelectorAll('BaseURL'),el=>el.textContent)};this.net.request(1,req);return req.uris[0]});
+   (window.__probe.chosen||(window.__probe.chosen=[])).push(filtered);
+   const uri=filtered[1];
+   if(uri.includes('/primary-audio?sign=old'))throw Object.assign(new Error('media denied'),{code:1001,category:1,severity:2,data:[uri,403,'',{},1]});
+ }
  if(window.__mode==='network') throw Object.assign(new Error('network unavailable'),{code:1001,category:1});
  if(window.__mode==='retry'&&window.__probe.loads===1) throw Object.assign(new Error('transient network'),{code:1001,category:1});
  if(window.__mode==='trace-media'){
@@ -82,6 +89,13 @@ async function run(name, mode, fn, scale) {
     calls.playurl++;(calls.requestedQualities||(calls.requestedQualities=[])).push(Number(u.searchParams.get('qn')));calls.events.push({type:'playurl',cid:u.searchParams.get('cid'),at:Date.now()});if(mode.startsWith('startup'))await new Promise(r=>setTimeout(r,500));
     const qn=mode==='quality-restore'||mode.startsWith('native-speed')?Number(u.searchParams.get('qn')||80):mode==='resolution-8k'?127:mode==='codec-fallback'?120:mode.startsWith('dolby')?126:80;
     data={quality:qn,accept_quality:[qn,16],dash:{duration:100,video:[{id:qn,bandwidth:1000,baseUrl:'https://media.bilivideo.com/video',codecs:qn===126?'hvc1.2.4.L156.90':'avc1.640028',width:1920,height:1080,frameRate:mode==='dolby-120'?'120000/1001':mode==='dolby-unknown'?'':'60000/1001',SegmentBase:{Initialization:'0-51',indexRange:'52-70'}}],audio:[]}};
+    if(mode.startsWith('denied-segment-')) {
+      const fresh=mode==='denied-segment-renewed'&&calls.playurl>1;
+      data.dash.audio=[{id:30280,codecs:'mp4a.40.2',bandwidth:1000,mimeType:'audio/mp4',
+        baseUrl:'https://media.bilivideo.com/primary-audio?sign='+(fresh?'new':'old'),
+        backupUrl:['https://backup.bilivideo.com/audio?sign=backup%2Fonly&part=1'],
+        SegmentBase:{Initialization:'0-1',indexRange:'2-3'}}];
+    }
     if(mode.startsWith('member-')) {
       const requested=Number(u.searchParams.get('qn'));data.quality=requested===80?80:120;data.accept_quality=mode==='member-tall'?[127,126,125,120,116,112,100,80,74,64,32,16]:[120,80];
       data.dash.video=[{...data.dash.video[0],id:120,width:3840,height:2160},{...data.dash.video[0],id:80}];
@@ -694,6 +708,17 @@ await run('transient network failure can recover on the second attempt','retry',
  await open(page);await page.waitForFunction(()=>window.__probe.loads===2);
  await page.waitForTimeout(300);assert.equal(calls.playurl,2);assert.equal(await page.locator('.player-page .loading').count(),0);
 });
+for (const mode of ['unchanged','renewed']) {
+ await run('denied media retries at original quality with '+mode+' signed URL','denied-segment-'+mode,async(page,calls)=>{
+  await open(page);
+  await page.waitForFunction(()=>window.__probe.chosen?.length===2 && document.querySelector('video')?.readyState>=2);
+  const [first,second]=await page.evaluate(()=>window.__probe.chosen);
+  assert.match(first[1],/media\.bilivideo\.com\/primary-audio\?sign=old$/);
+  assert.equal(second[0],first[0],'unaffected video on the same host keeps its route');
+  assert.ok(second[1].endsWith(mode==='unchanged'?'/backup.bilivideo.com/audio?sign=backup%2Fonly&part=1':'/media.bilivideo.com/primary-audio?sign=new'));
+  assert.equal(calls.playurl,2);assert.deepEqual(calls.requestedQualities,[80,80]);
+ });
+}
 await run('danmaku segment binary transport decodes Luna base64 response','fonts',async(page)=>{
  const result=await page.evaluate(async()=>{
   const {getDanmakuSegment}=await import('/src/api/client.js');

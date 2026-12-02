@@ -1150,6 +1150,38 @@ if (!baseline) {
     assert.equal(await list.evaluate(el=>el.scrollTop),0,'reverse returns to the top');
     assert.equal((await state(f.page)).expanded,true,'reverse scroll does not prematurely collapse');
   });
+  await run('opening and hiding the controls reuse the measured recommendation height', {}, async f => {
+    await f.page.waitForFunction(() => document.querySelector('.player-controls-vod')?.style.getPropertyValue('--shelf-height'));
+    await f.page.evaluate(() => {
+      const shelf = document.querySelector('.player-controls-vod');
+      const value = shelf.style.getPropertyValue('--shelf-height');
+      const set = shelf.style.setProperty.bind(shelf.style);
+      window.__shelfHeightWrites = 0;
+      shelf.style.setProperty = (name, next, ...args) => {
+        if (name === '--shelf-height' && next === value) window.__shelfHeightWrites++;
+        return set(name, next, ...args);
+      };
+    });
+    await openControls(f.page);
+    await f.page.keyboard.press('ArrowUp');
+    await f.page.waitForFunction(() => document.querySelector('.player-controls-vod').classList.contains('hidden'));
+    await openControls(f.page);
+    const writes = await f.page.evaluate(() => window.__shelfHeightWrites);
+    f.checkpoints = { ...f.checkpoints, repeatedHeightWrites: writes };
+    assert.equal(writes, 0);
+  });
+  await run('recommendation focus only updates the two affected cards', { performance: true }, async f => {
+    await openControls(f.page);
+    await f.page.keyboard.press('ArrowDown');
+    await f.page.keyboard.press('ArrowDown');
+    await f.page.waitForFunction(() => document.querySelector('.related-card')?.classList.contains('focused'));
+    await f.page.evaluate(() => { window.__renderCounts.RecommendationCard = 0; });
+    await f.page.keyboard.press('ArrowRight');
+    await f.page.waitForFunction(() => document.querySelectorAll('.related-card')[1]?.classList.contains('focused'));
+    const renders = await f.page.evaluate(() => window.__renderCounts.RecommendationCard);
+    f.checkpoints = { ...f.checkpoints, recommendationCardRenders: renders };
+    assert.equal(renders, 2);
+  });
   for (const input of ['remote', 'wheel']) await run('recommendation row scrolling animates ' + input, {}, async f => {
     await openControls(f.page); await f.page.keyboard.press('ArrowDown'); await f.page.waitForTimeout(450);
     await f.page.keyboard.press('ArrowDown'); await f.page.keyboard.press('ArrowDown');

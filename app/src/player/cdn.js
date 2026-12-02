@@ -70,6 +70,26 @@ export function playbackCdnUrls(rep, route) {
   return demoteBanned(urls);
 }
 
+// Shaka immediately stops on a segment 401/403. If a fresh playurl still
+// supplies that exact rejected URL, use another native URL for the same track.
+export function nativeRetryOrder(error, representations, proxyBase) {
+  if (error?.category !== 1 || error.code !== 1001) return null;
+  const [uri, status, , , type] = error.data || [];
+  if (type !== 1 || (status !== 401 && status !== 403)) return null;
+  for (const rep of representations.filter(Boolean)) {
+    const urls = nativeCdnUrls(rep).map(url => {
+      try {
+        const parsed = new URL(url);
+        return proxyBase + '/proxy/' + parsed.host + parsed.pathname + parsed.search;
+      } catch { return null; }
+    }).filter(Boolean);
+    if (urls.includes(uri) && urls.some(url => url !== uri)) {
+      return { rejected: uri, alternatives: urls.filter(url => url !== uri) };
+    }
+  }
+  return null;
+}
+
 export function isUposUrl(u) {
   return /upos-|\.bilivideo\.(com|cn)|akamaized\.net/i.test(u || '');
 }

@@ -56,7 +56,7 @@ for (const mode of modes) {
     await page.evaluate(async secret=>{
       const errors=await import('/src/utils/errlog.js'); errors.logErr('api:'+secret,'HTTP 403 '+secret);
       const health=await import('/src/player/playbackHealth.js');
-      health.startPlaybackReport('auto')({host:'192.168.7.18',title:secret,quality:80,startup:{state:'failed',elapsedMs:170,retries:1,stages:{url:{ms:80,count:2,errors:1,code:-351,hasStream:false,voucher:false,detail:secret}},points:{},hosts:{request:secret}}});
+      health.startPlaybackReport('auto')({host:'192.168.7.18',title:secret,quality:80,startup:{state:'failed',elapsedMs:170,retries:1,stages:{url:{ms:80,count:2,errors:1,code:-351,hasStream:false,voucher:false,detail:secret},load:{ms:112,count:2,errors:2,code:1001,reason:'http',http:403,request:'media',url:secret}},points:{},hosts:{request:secret}}});
     },secret);
     await page.locator('[data-focus-id="sidebar-13-0"]').click();
     await page.locator('[data-focus-id="content-9-0"]').click();
@@ -64,6 +64,7 @@ for (const mode of modes) {
     assert.equal(await page.locator('.diagnostic-report svg').count(),0,'QR stays hidden until a user action');
     const text=await preview.innerText();
     assert.match(text,/stage url code=-351 hasStream=no voucher=no ms=80 attempts=2 errors=1/);
+    assert.match(text,/stage load code=1001 reason=http http=403 request=media/);
     assert.doesNotMatch(await page.locator('.diagnostic-panel').innerText(),/PRIVATE_USER|SESSDATA|cookie-secret|signed-secret|192\.168|2001:db8|BV1privateTitle/);
     const plays=requests.filter(r=>r.path.endsWith('/playurl'));
     if(mode==='wbi-risk-legacy-ok') {

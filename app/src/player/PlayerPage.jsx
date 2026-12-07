@@ -44,7 +44,7 @@ import { translateCues } from './subTranslate';
 import { createDmTranslator } from './dmTranslate';
 import { titleMT, useTitlesMT } from '../utils/titlemt';
 import { t, getLocale } from '../i18n';
-import { cdnHostOf, isBanned, nativeRetryOrder, onShakaRetry, playbackCdnUrls } from './cdn';
+import { applyDeniedRouting, cdnHostOf, deniedMediaFailure, isBanned, markFail, nativeCdnUrls, nativeRetryOrder, onShakaRetry, playbackCdnUrls } from './cdn';
 import { createAutoCdnRouter } from './cdnAuto';
 import { useUpFollow } from '../hooks/useUpFollow';
 import { useAuthorFollowers } from '../hooks/useAuthorFollowers';
@@ -704,10 +704,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
         request.uris = alive.length ? alive : kept;
         if (type === 1) {
           const retry = retryRouteRef.current;
-          if (retry && request.uris[0] === retry.rejected) {
-            const backup = request.uris.find(uri => retry.alternatives.includes(uri));
-            if (backup) request.uris = [backup, ...request.uris.filter(uri => uri !== retry.rejected && uri !== backup), retry.rejected];
-          }
+          if (retry) request.uris = applyDeniedRouting(request.uris, retry);
           trace.request(request);
         }
       });
@@ -768,6 +765,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
     setLoading(true);
     setBuffering(false);
     cdnAutoRef.current?.setSource(null);
+    retryRouteRef.current = null;
     setLoadError(false);
     nativeModeRef.current = false; // fresh video always starts on DASH
     setCurrentSpeed(1);            // 倍速 is per-video, never carried over
@@ -991,6 +989,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
       // then descend only through the lower quality ids actually supplied.
       // Preserve HDR/4K tiers on the way down (#11); re-fetch once for fresh CDN URLs.
       const qualityLadder = [null];
+      const deniedHosts = new Set();
       for (let rung = 0; rung < qualityLadder.length && !loaded; rung++) {
         const fallbackQn = qualityLadder[rung];
         for (let attempt = 0; attempt < 2 && !loaded; attempt++) {
@@ -1056,7 +1055,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
             // to their ending immediately after loading them from zero.
             resumeProgress = resumePosition(resumeProgress, dash.duration);
             const _tLoad = perfNow();
-            await activeResult(loadDash(player, dash, wantQn, resumeProgress, isActive, trace, { retryError: attempt === 1 ? lastErr : null }));
+            await activeResult(loadDash(player, dash, wantQn, resumeProgress, isActive, trace, { retryError: attempt === 1 ? lastErr : null, deniedHosts, attempt }));
             mark('po-shaka', perfNow() - _tLoad);
             if (rung > 0) console.warn('[loadVideo] fell back to qn=' + fallbackQn + ' (top rep failed to load/decode)');
             loaded = true;
@@ -1318,51 +1317,85 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
       for (let index = 0; index < attempts.length; index++) {
         if (!isActive()) throw Object.assign(new Error('Load cancelled'), { code: 7000 });
         const attempt = attempts[index];
-        retryRouteRef.current = nativeRetryOrder(options.retryError, [representation, attempt.audioRepresentation], mediaProxyBase());
+        const trackReps = [representation, attempt.audioRepresentation].filter(Boolean);
+        const nativeHosts = new Set(trackReps.flatMap(r => nativeCdnUrls(r).map(cdnHostOf)).filter(Boolean));
+        const route = storage.getSettings().cdnRoute;
+        const trackHostSets = trackReps.map(r => new Set(playbackCdnUrls(r, route).map(cdnHostOf).filter(Boolean)));
+        const proxyBase = mediaProxyBase();
         const transform = !!(session && attempt.dolbyCodec);
         const runtime = dolbyRuntimeRef.current;
-        const epoch = runtime?.begin(transform ? session : null);
-        player.configure({ streaming: { segmentPrefetchLimit: transform ? 0 : 1 } });
-        const mpd = buildMPD(dash, representation, { ...attempt, frameRate: transform ? 60 : null });
-        const url = URL.createObjectURL(new Blob([mpd], { type: 'application/dash+xml' }));
-        try {
-          options.onLoad?.();
-          pendingMediaLoads.current++;
-          try { await measure('load', () => player.load(url, position || undefined, 'application/dash+xml')); }
-          finally { pendingMediaLoads.current--; }
+        let loadError = null;
+        for (let deniedRotations = 0; deniedRotations < 4; deniedRotations++) {
           if (!isActive()) throw Object.assign(new Error('Load cancelled'), { code: 7000 });
-          runtime?.ready(epoch, async () => {
-            if (!isActive()) return;
-            const media = videoRef.current, pos = media.currentTime, paused = media.paused;
-            setLoading(true);
-            try {
-              await loadDash(player, { ...dash, video: [representation] }, selected.actualQn, pos, isActive, null,
-                { strict: true, disableDolby: true, preferredAudioKind: attempt.audioKind });
-              if (isActive() && !paused) await media.play();
-            } catch (error) {
-              if (isActive()) { setErrorMsg(t('播放暂时中断，请检查网络或切换线路')); setLoadError(true); }
-            } finally { if (isActive()) setLoading(false); }
-          });
-          const format = {
-            video: attempt.dolbyCodec || nativeDolby ? 'Dolby Vision' : selected.actualQn === 126
-              ? (dolby?.compatibilityId === 4 || options.disableDolby && session ? 'HLG' : t('杜比源（基础层）'))
-              : (QUALITY_MAP[selected.actualQn] || String(selected.actualQn)),
-            audio: attempt.audioLabel,
-          };
-          loadedStreamRef.current = { mpd, format, quality: selected.actualQn, representation, dash, audioKind: attempt.audioKind };
-          setStreamFormat(format); setCurrentQuality(selected.actualQn);
-          updatePlaybackReport({ quality: selected.actualQn, videoCodec: attempt.dolbyCodec || representation.codecs, audioCodec: attempt.audioCodec });
-          return selected.actualQn;
-        } catch (e) {
-          if (!isActive()) throw e;
-          const failure = findDolbyTransformFailure(e);
-          if (failure) {
-            const fallbackIndex = attempts.findIndex((a, i) => i > index && !a.dolbyCodec && a.audioKind === attempt.audioKind);
-            if (fallbackIndex >= 0) { index = fallbackIndex - 1; lastError = e; continue; }
-          }
-          if (!failure && e?.category !== 3 && e?.category !== 4) throw e;
-          lastError = e;
-        } finally { URL.revokeObjectURL(url); }
+          const exact = deniedRotations === 0 ? nativeRetryOrder(options.retryError, trackReps, proxyBase) : null;
+          retryRouteRef.current = (exact || options.deniedHosts?.size)
+            ? { ...(exact || { rejected: null, alternatives: [] }), deniedHosts: options.deniedHosts }
+            : null;
+          const epoch = runtime?.begin(transform ? session : null);
+          player.configure({ streaming: { segmentPrefetchLimit: transform ? 0 : 1 } });
+          const mpd = buildMPD(dash, representation, { ...attempt, frameRate: transform ? 60 : null });
+          const url = URL.createObjectURL(new Blob([mpd], { type: 'application/dash+xml' }));
+          try {
+            options.onLoad?.();
+            pendingMediaLoads.current++;
+            try { await measure('load', () => player.load(url, position || undefined, 'application/dash+xml')); }
+            finally { pendingMediaLoads.current--; }
+            if (!isActive()) throw Object.assign(new Error('Load cancelled'), { code: 7000 });
+            runtime?.ready(epoch, async () => {
+              if (!isActive()) return;
+              const media = videoRef.current, pos = media.currentTime, paused = media.paused;
+              setLoading(true);
+              try {
+                await loadDash(player, { ...dash, video: [representation] }, selected.actualQn, pos, isActive, null,
+                  { strict: true, disableDolby: true, preferredAudioKind: attempt.audioKind, deniedHosts: options.deniedHosts, attempt: options.attempt });
+                if (isActive() && !paused) await media.play();
+              } catch (error) {
+                if (isActive()) { setErrorMsg(t('播放暂时中断，请检查网络或切换线路')); setLoadError(true); }
+              } finally { if (isActive()) setLoading(false); }
+            });
+            const format = {
+              video: attempt.dolbyCodec || nativeDolby ? 'Dolby Vision' : selected.actualQn === 126
+                ? (dolby?.compatibilityId === 4 || options.disableDolby && session ? 'HLG' : t('杜比源（基础层）'))
+                : (QUALITY_MAP[selected.actualQn] || String(selected.actualQn)),
+              audio: attempt.audioLabel,
+            };
+            loadedStreamRef.current = { mpd, format, quality: selected.actualQn, representation, dash, audioKind: attempt.audioKind };
+            setStreamFormat(format); setCurrentQuality(selected.actualQn);
+            updatePlaybackReport({ quality: selected.actualQn, videoCodec: attempt.dolbyCodec || representation.codecs, audioCodec: attempt.audioCodec });
+            return selected.actualQn;
+          } catch (e) {
+            if (!isActive()) throw e;
+            const denied = deniedMediaFailure(e);
+            if (denied && denied.host && options.deniedHosts) {
+              const isNativeHost = nativeHosts.has(denied.host);
+              if (isNativeHost) markFail(denied.host);
+              if (!isNativeHost) {
+                cdnAutoRef.current?.deny?.(denied.host);
+                options.deniedHosts.add(denied.host);
+              } else if ((options.attempt || 0) >= 1 || deniedRotations > 0) {
+                options.deniedHosts.add(denied.host);
+                cdnAutoRef.current?.failed?.(denied.host);
+              }
+              const affectedSets = trackHostSets.filter(set => set.has(denied.host));
+              const hasAlternativeHost = (affectedSets.length ? affectedSets : trackHostSets)
+                .some(set => Array.from(set).some(h => !options.deniedHosts.has(h)));
+              if (options.deniedHosts.has(denied.host) && deniedRotations < 3 && hasAlternativeHost) {
+                loadError = e;
+                continue;
+              }
+            }
+            loadError = e;
+            break;
+          } finally { URL.revokeObjectURL(url); }
+        }
+        const e = loadError;
+        const failure = findDolbyTransformFailure(e);
+        if (failure) {
+          const fallbackIndex = attempts.findIndex((a, i) => i > index && !a.dolbyCodec && a.audioKind === attempt.audioKind);
+          if (fallbackIndex >= 0) { index = fallbackIndex - 1; lastError = e; continue; }
+        }
+        if (!failure && e?.category !== 3 && e?.category !== 4) throw e;
+        lastError = e;
       }
     }
     throw lastError || Object.assign(new Error('No playable audio/video combination'), { category: 4 });
@@ -2264,6 +2297,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
     }, { kind: isBangumi ? 'pgc' : 'wbi', requested: requestedQuality(qn) });
     setLoading(true); setBuffering(false);
     cdnAutoRef.current?.setSource(null);
+    retryRouteRef.current = null;
     try {
       // A late unload must finish before any replacement DASH load starts.
       if (transition) {

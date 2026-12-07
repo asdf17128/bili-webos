@@ -26,7 +26,7 @@ const stub = `class Player {
    const filtered=Array.from(reps,rep=>{const req={uris:Array.from(rep.querySelectorAll('BaseURL'),el=>el.textContent)};this.net.request(1,req);return req.uris[0]});
    (window.__probe.chosen||(window.__probe.chosen=[])).push(filtered);
    const uri=filtered[1];
-   if(uri.includes('/primary-audio?sign=old'))throw Object.assign(new Error('media denied'),{code:1001,category:1,severity:2,data:[uri,403,'',{},1]});
+   if(uri.includes('/primary-audio?sign=old')||(window.__mode==='denied-segment-host-persistent'&&uri.includes('/media.bilivideo.com/primary-audio'))||(window.__mode==='denied-segment-auto-mirror'&&uri.includes('upos-sz-mirrorcosov.bilivideo.com')))throw Object.assign(new Error('media denied'),{code:1001,category:1,severity:2,data:[uri,403,'',{},1]});
  }
  if(window.__mode==='network') throw Object.assign(new Error('network unavailable'),{code:1001,category:1});
  if(window.__mode==='retry'&&window.__probe.loads===1) throw Object.assign(new Error('transient network'),{code:1001,category:1});
@@ -56,6 +56,7 @@ async function run(name, mode, fn, scale) {
  await context.addInitScript(({mode,scale})=>{
    delete window.webOS;window.__mode=mode;window.__probe={loads:0,destroyed:0,retries:0,mpds:[],positions:[],mimes:[]};
    localStorage.setItem('bili_settings',JSON.stringify({language:mode.startsWith('subtitle-lifecycle')?'en':'zh',uiScale:scale?.ui||1,gridCols:3,subtitle:true,danmaku:!mode.startsWith('subtitle-lifecycle'),subtitleScale:scale?.sub||1,danmakuScale:scale?.dm||1,quality:80,qualityMode:'manual',nerdInfo:mode==='nerd'&&JSON.parse(localStorage.getItem('bili_settings')||'{}').nerdInfo===true}));
+   if(mode==='denied-segment-auto-mirror') localStorage.setItem('bili_cdn_health_v1',JSON.stringify({version:1,entries:{'upos-sz-mirrorcosov.bilivideo.com':{ok:true,at:Date.now(),rateMbps:50}}}));
    if(mode.startsWith('member-')){const settings=JSON.parse(localStorage.getItem('bili_settings'));delete settings.qualityMode;localStorage.setItem('bili_settings',JSON.stringify(settings));}
    if(mode.startsWith('member-')||mode.startsWith('layout')||mode.startsWith('follow'))localStorage.setItem('bili_auth',JSON.stringify({SESSDATA:'fixture'}));
    localStorage.setItem('bili_perfopt',JSON.stringify({prefetchPage:false,warmPlayer:false}));
@@ -90,10 +91,12 @@ async function run(name, mode, fn, scale) {
     const qn=mode==='quality-restore'||mode.startsWith('native-speed')?Number(u.searchParams.get('qn')||80):mode==='resolution-8k'?127:mode==='codec-fallback'?120:mode.startsWith('dolby')?126:80;
     data={quality:qn,accept_quality:[qn,16],dash:{duration:100,video:[{id:qn,bandwidth:1000,baseUrl:'https://media.bilivideo.com/video',codecs:qn===126?'hvc1.2.4.L156.90':'avc1.640028',width:1920,height:1080,frameRate:mode==='dolby-120'?'120000/1001':mode==='dolby-unknown'?'':'60000/1001',SegmentBase:{Initialization:'0-51',indexRange:'52-70'}}],audio:[]}};
     if(mode.startsWith('denied-segment-')) {
-      const fresh=mode==='denied-segment-renewed'&&calls.playurl>1;
+      const fresh=(mode==='denied-segment-renewed'||mode==='denied-segment-host-persistent')&&calls.playurl>1;
       data.dash.audio=[{id:30280,codecs:'mp4a.40.2',bandwidth:1000,mimeType:'audio/mp4',
-        baseUrl:'https://media.bilivideo.com/primary-audio?sign='+(fresh?'new':'old'),
-        backupUrl:['https://backup.bilivideo.com/audio?sign=backup%2Fonly&part=1'],
+        baseUrl:mode==='denied-segment-auto-mirror'
+          ?'https://upos-sz-mirrorali.bilivideo.com/upgcxcode/audio.m4s?sign=native'
+          :'https://media.bilivideo.com/primary-audio?sign='+(fresh?'new':'old'),
+        backupUrl:mode==='denied-segment-auto-mirror'?[]:['https://backup.bilivideo.com/audio?sign=backup%2Fonly&part=1'],
         SegmentBase:{Initialization:'0-1',indexRange:'2-3'}}];
     }
     if(mode.startsWith('member-')) {
@@ -719,6 +722,25 @@ for (const mode of ['unchanged','renewed']) {
   assert.equal(calls.playurl,2);assert.deepEqual(calls.requestedQualities,[80,80]);
  });
 }
+await run('denied media rotates to backup host when renewed URL stays denied on the same host','denied-segment-host-persistent',async(page,calls)=>{
+ await open(page);
+ await page.waitForFunction(()=>window.__probe.chosen?.length===3 && document.querySelector('video')?.readyState>=2);
+ const [first,second,third]=await page.evaluate(()=>window.__probe.chosen);
+ assert.match(first[1],/media\.bilivideo\.com\/primary-audio\?sign=old$/);
+ assert.match(second[1],/media\.bilivideo\.com\/primary-audio\?sign=new$/);
+ assert.ok(third[1].endsWith('/backup.bilivideo.com/audio?sign=backup%2Fonly&part=1'));
+ assert.equal(calls.playurl,2);assert.deepEqual(calls.requestedQualities,[80,80]);
+});
+await run('denied cached auto mirror demotes immediately without extra playurl','denied-segment-auto-mirror',async(page,calls)=>{
+ await open(page);
+ await page.waitForFunction(()=>window.__probe.chosen?.length===2 && document.querySelector('video')?.readyState>=2);
+ const [first,second]=await page.evaluate(()=>window.__probe.chosen);
+ assert.match(first[1],/upos-sz-mirrorcosov\.bilivideo\.com\/upgcxcode\/audio\.m4s\?sign=native$/);
+ assert.match(second[1],/upos-sz-mirrorali\.bilivideo\.com\/upgcxcode\/audio\.m4s\?sign=native$/);
+ const health=await page.evaluate(()=>JSON.parse(localStorage.bili_cdn_health_v1).entries['upos-sz-mirrorcosov.bilivideo.com']);
+ assert.equal(health.ok,false);
+ assert.equal(calls.playurl,1);
+});
 await run('danmaku segment binary transport decodes Luna base64 response','fonts',async(page)=>{
  const result=await page.evaluate(async()=>{
   const {getDanmakuSegment}=await import('/src/api/client.js');

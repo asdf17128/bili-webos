@@ -144,6 +144,12 @@ export function createAutoCdnRouter({ getRoute, canProbe, proxyBase, onUpdate = 
     failed(host) {
       if (isBanned(host)) { health.put(host, { ok: false }); publish('ready'); }
     },
+    deny(host) {
+      if (!host) return;
+      health.put(host, { ok: false });
+      if (preferred === host) preferred = '';
+      publish('ready');
+    },
     tick,
     dispose() {
       disposed = true; cancel(); clearInterval(timer);

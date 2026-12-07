@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCdnHealthStore, createAutoCdnRouter, rankCdnUrls, HEALTH_KEY } from './cdnAuto.js';
-import { AUTO_MIRRORS, CDN_ROUTES, playbackCdnUrls, cdnHostOf, markFail, resetCdnState } from './cdn.js';
+import { AUTO_MIRRORS, CDN_ROUTES, applyDeniedRouting, cdnHostOf, deniedMediaFailure, markFail, playbackCdnUrls, resetCdnState } from './cdn.js';
 
 const a = CDN_ROUTES.ali, b = CDN_ROUTES.hwo1;
 const url = host => `https://${host}/upgcxcode/fixture.m4s?upsig=fixture%2Fonly&x=1&x=2`;
@@ -119,4 +119,32 @@ test('manual route uses its API-native signature before invented mirror URL', ()
   assert.equal(urls[0],signed);
   assert.equal(urls.filter(u=>cdnHostOf(u)===b).length,1);
   assert.ok(urls.includes(url(a)));
+});
+
+test('deniedMediaFailure extracts only 401/403 media HTTP errors', () => {
+  assert.deepEqual(deniedMediaFailure({ category: 1, code: 1001, data: ['http://127.0.0.1:7654/proxy/' + a + '/seg.m4s', 403, '', {}, 1] }),
+    { uri: 'http://127.0.0.1:7654/proxy/' + a + '/seg.m4s', host: a, status: 403 });
+  assert.equal(deniedMediaFailure({ category: 1, code: 1001, data: ['https://' + a + '/m.mpd', 403, '', {}, 0] }), null);
+  assert.equal(deniedMediaFailure({ category: 1, code: 1001, data: ['https://' + a + '/seg.m4s', 502, '', {}, 1] }), null);
+  assert.equal(deniedMediaFailure({ category: 3, code: 3016 }), null);
+});
+
+test('applyDeniedRouting handles exact URI rotation and host-level demotion', () => {
+  const pA = 'http://127.0.0.1:7654/proxy/' + a + '/a.m4s?sign=old';
+  const pB = 'http://127.0.0.1:7654/proxy/' + b + '/a.m4s?sign=bak';
+  assert.deepEqual(applyDeniedRouting([pA, pB], { rejected: pA, alternatives: [pB], deniedHosts: new Set() }), [pB, pA]);
+  assert.deepEqual(applyDeniedRouting([pA, pB], { rejected: null, alternatives: [], deniedHosts: new Set([a]) }), [pB, pA]);
+  assert.deepEqual(applyDeniedRouting([pA, pB], { rejected: null, alternatives: [], deniedHosts: new Set([a, b]) }), [pA, pB]);
+});
+
+test('cdnAuto deny immediately demotes a cached mirror host', () => {
+  const s = store();
+  s.health.put(b, { ok: true, rateMbps: 50 });
+  const r = createAutoCdnRouter({ health: s.health, getRoute: () => 'auto', canProbe: () => false, proxyBase: () => '', intervalMs: 0 });
+  r.setSource(rep);
+  assert.equal(cdnHostOf(r.order([url(a), url(b)])[0]), b);
+  r.deny(b);
+  assert.equal(s.health.get(b).ok, false);
+  assert.equal(cdnHostOf(r.order([url(a), url(b)])[0]), a);
+  r.dispose();
 });

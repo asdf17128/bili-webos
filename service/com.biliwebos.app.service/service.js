@@ -744,7 +744,7 @@ var localServer = http.createServer(function (req, res) {
   // URL format: /proxy/{host}/{path}
   var reqPath = req.url;
   if (!reqPath.startsWith('/proxy/')) {
-    res.writeHead(404);
+    res.writeHead(404, { 'Access-Control-Allow-Origin': '*' });
     res.end('Not found');
     return;
   }
@@ -758,7 +758,7 @@ var localServer = http.createServer(function (req, res) {
   var hostname = hostParts[0];
 
   if (!isAllowedHost(hostname)) {
-    res.writeHead(403);
+    res.writeHead(403, { 'Access-Control-Allow-Origin': '*' });
     res.end('Host not allowed');
     return;
   }
@@ -767,7 +767,7 @@ var localServer = http.createServer(function (req, res) {
   try {
     parsed = new URL('https://' + hostWithPort + apiPath);
   } catch (e) {
-    res.writeHead(400);
+    res.writeHead(400, { 'Access-Control-Allow-Origin': '*' });
     res.end('Bad URL');
     return;
   }

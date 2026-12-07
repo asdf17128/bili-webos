@@ -90,6 +90,33 @@ export function nativeRetryOrder(error, representations, proxyBase) {
   return null;
 }
 
+export function deniedMediaFailure(error) {
+  if (error?.category !== 1 || error.code !== 1001) return null;
+  const [uri, status, , , type] = error.data || [];
+  if (type !== 1 || (status !== 401 && status !== 403) || !uri) return null;
+  return { uri, host: cdnHostOf(uri), status };
+}
+
+export function applyDeniedRouting(uris, retryState) {
+  const list = Array.isArray(uris) ? uris.slice() : [];
+  if (!list.length || !retryState) return list;
+  const deniedHosts = retryState.deniedHosts;
+  let result = list;
+  if (deniedHosts && deniedHosts.size) {
+    const allowed = list.filter(u => !deniedHosts.has(cdnHostOf(u)));
+    if (allowed.length) {
+      result = allowed.concat(list.filter(u => deniedHosts.has(cdnHostOf(u))));
+    }
+  }
+  if (retryState.rejected && result[0] === retryState.rejected && Array.isArray(retryState.alternatives)) {
+    const backup = result.find(uri => retryState.alternatives.includes(uri) && !deniedHosts?.has(cdnHostOf(uri)));
+    if (backup) {
+      result = [backup, ...result.filter(uri => uri !== retryState.rejected && uri !== backup), retryState.rejected];
+    }
+  }
+  return result;
+}
+
 export function isUposUrl(u) {
   return /upos-|\.bilivideo\.(com|cn)|akamaized\.net/i.test(u || '');
 }

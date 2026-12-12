@@ -14,6 +14,7 @@ process.on('unhandledRejection', (err) => {
 });
 
 const PORT = 9527;
+const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 const BILI_HOSTS = [
   'api.bilibili.com',
   'passport.bilibili.com',
@@ -39,7 +40,7 @@ const BILI_HOSTS = [
 // Allow any bilivideo.com or hdslb.com subdomain; bili credentials/disguise
 // headers only ever go to these (see isBiliHost below).
 function isAllowedHost(host) {
-  return isBiliHost(host) || host === 'translate.googleapis.com';
+  return isBiliHost(host) || host === 'translate.googleapis.com' || host === 'archive.biliimg.com';
 }
 
 function isBiliHost(host) {
@@ -75,7 +76,69 @@ function serializeCookies(cookies) {
   return Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join('; ');
 }
 
-const server = http.createServer((req, res) => {
+// The TV service initializes its anonymous cookie jar at startup. The standalone
+// proxy needs the same session for search, but other endpoints need not wait.
+let visitorFlight = null;
+let visitorRetryAt = 0;
+
+function needsVisitor() {
+  return !storedCookies.buvid3 && !storedCookies.buvid4 && !storedCookies.SESSDATA && !storedCookies.DedeUserID;
+}
+
+async function readVisitor(signal) {
+  const response = await new Promise((resolve, reject) => {
+    const request = https.request({
+      hostname: 'api.bilibili.com', path: '/x/frontend/finger/spi', method: 'GET', signal,
+      headers: { 'User-Agent': USER_AGENT, Referer: 'https://www.bilibili.com/', 'Accept-Encoding': 'identity' },
+    }, resolve);
+    request.on('error', reject);
+    request.end();
+  });
+  if (response.statusCode !== 200) { response.destroy(); throw new Error('Visitor unavailable'); }
+  let body = '';
+  for await (const chunk of response) {
+    body += chunk;
+    if (body.length > 65536) throw new Error('Visitor response too large');
+  }
+  const { code, data } = JSON.parse(body);
+  const usable = value => typeof value === 'string' && /^[a-zA-Z0-9._%=-]{1,256}$/.test(value);
+  if (code !== 0 || !usable(data?.b_3)) throw new Error('Invalid visitor response');
+  // Only import anonymous fields. In particular never merge SPI account cookies.
+  const cookies = { buvid3: data.b_3 };
+  if (usable(data.b_4)) cookies.buvid4 = data.b_4;
+  const nut = response.headers['set-cookie']?.find(item => item.startsWith('b_nut='))?.split(';')[0].slice(6);
+  if (usable(nut)) cookies.b_nut = nut;
+  return cookies;
+}
+
+function ensureVisitor() {
+  if (visitorFlight) return visitorFlight.promise;
+  if (Date.now() < visitorRetryAt) return;
+  const generation = cookieGeneration;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  const promise = readVisitor(controller.signal).then(cookies => {
+    if (generation !== cookieGeneration || controller.signal.aborted || !needsVisitor()) return;
+    const previous = storedCookies;
+    if (previous.b_nut) delete cookies.b_nut;
+    storedCookies = { ...previous, ...cookies };
+    if (!saveCookies()) {
+      storedCookies = previous;
+      throw new Error('Visitor persistence failed');
+    }
+  }).catch(() => {
+    // Let the original search run once. Do not replay denied requests or
+    // trigger a new bootstrap on every keystroke while the service is down.
+    if (generation === cookieGeneration) visitorRetryAt = Date.now() + 15000;
+  }).finally(() => {
+    clearTimeout(timer);
+    if (visitorFlight?.controller === controller) visitorFlight = null;
+  });
+  visitorFlight = { controller, promise };
+  return promise;
+}
+
+const server = http.createServer(async (req, res) => {
   // CORS headers for TV app
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -126,6 +189,8 @@ const server = http.createServer((req, res) => {
   // Clear cookies (logout)
   if (path === '/cookies/clear') {
     cookieGeneration++;
+    visitorFlight?.controller.abort();
+    visitorFlight = null;
     const anonymous = {};
     for (const key of ['buvid3', 'buvid4', 'b_nut']) if (storedCookies[key]) anonymous[key] = storedCookies[key];
     storedCookies = anonymous;
@@ -158,6 +223,14 @@ const server = http.createServer((req, res) => {
 
     // Merge cookies from client header and stored cookies
     const clientCookies = parseCookies(req.headers['x-cookie'] || '');
+    if (hostname === 'api.bilibili.com' && apiPath === '/x/web-interface/search/type' &&
+        req.method === 'GET' && !req.headers['x-cookie'] && needsVisitor()) {
+      await ensureVisitor();
+      if (res.destroyed) return;
+      if (generation !== cookieGeneration || storedCookies.SESSDATA || storedCookies.DedeUserID) {
+        res.writeHead(409); res.end('Account session changed'); return;
+      }
+    }
     const allCookies = { ...storedCookies, ...clientCookies };
 
     // Detect if this is a CDN/video segment request
@@ -170,7 +243,7 @@ const server = http.createServer((req, res) => {
       method: req.method,
       rejectUnauthorized: false, // Some CDN nodes have non-standard certs
       headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'User-Agent': USER_AGENT,
         'Accept': isCDN ? '*/*' : 'application/json, text/plain, */*',
         'Accept-Language': 'zh-CN,zh;q=0.9',
         'Accept-Encoding': isCDN ? 'identity' : 'gzip, deflate',
@@ -278,9 +351,11 @@ const server = http.createServer((req, res) => {
     });
 
     proxyReq.on('error', (err) => {
-      console.error('Proxy error:', host, fullPath, err.message);
+      console.error('Proxy error:', hostname, err.code || 'UPSTREAM');
+      if (res.destroyed || res.writableEnded) return;
+      if (res.headersSent) { res.destroy(); return; }
       res.writeHead(502, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: err.message }));
+      res.end(JSON.stringify({ error: 'Upstream request failed' }));
     });
 
     // Forward POST body

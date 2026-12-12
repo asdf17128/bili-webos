@@ -208,12 +208,16 @@ for(const stage of ['body','batches','success'])await run('subtitle lifecycle ca
   assert.equal(calls.translations,8);assert.ok(await page.evaluate(()=>localStorage.getItem('bili_subtr:2:en')));
  }
 });
-async function nativeFixture(page) {
- await open(page);await page.waitForFunction(()=>window.__probe.mpds.length===1);
- await page.evaluate(()=>{
-  window.__probe.nativeSources=[];window.__probe.rateCalls=[];window.__speedPending=[];window.__speedFailures=[];
+function captureNativeSources() {
+  window.__probe.nativeSources=[];
   const source=Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype,'src');
   Object.defineProperty(HTMLMediaElement.prototype,'src',{configurable:true,get(){return this.__fixtureSrc||source.get.call(this)},set(value){this.__fixtureSrc=value;window.__probe.nativeSources.push({connected:this.isConnected,value})}});
+}
+async function nativeFixture(page) {
+ await open(page);await page.waitForFunction(()=>window.__probe.mpds.length===1);
+ await page.evaluate(captureNativeSources);
+ await page.evaluate(()=>{
+  window.__probe.rateCalls=[];window.__speedPending=[];window.__speedFailures=[];
   Object.defineProperty(HTMLMediaElement.prototype,'mediaId',{configurable:true,get(){return 'fixture-media'}});
   window.PalmServiceBridge=function(){};
   window.webOS={service:{request(uri,opts){
@@ -1043,6 +1047,65 @@ await run('PGC autoplay advances within the season then stops', 'pgc-success', a
   assert.equal(await page.evaluate(() => window.__probe.mpds.length), 2);
 });
 
+for (const finish of ['exit', 'ended']) await run('PGC MP4 preview preserves full episode progress: ' + finish, 'pgc-preview', async (page, calls) => {
+  await page.clock.install();
+  const { streams } = await pgcFixture(page, [{ id: 222, cid: 333, title: '1' }, { id: 223, cid: 334, title: '2' }]);
+  const clip = 'https://media.bilivideo.com/upgcxcode/preview.mp4?sign=test%2Btoken';
+  await page.route('**/pgc/player/web/v2/playurl?**', route => route.fulfill({ json: { code: 0, result: {
+    video_info: { is_preview: 1, error_code: -10403, quality: 64, format: 'mp4', type: 'MP4',
+      is_drm: false, timelength: 2942953, durl: [{ url: clip, length: 180180 }] },
+  } } }));
+  let heartbeats = 0;
+  page.on('request', request => { if (new URL(request.url()).pathname.endsWith('/heartbeat')) heartbeats++; });
+  await page.evaluate(captureNativeSources);
+  const saved = await page.evaluate(() => {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      window.__probe.startedAt = this.currentTime;
+      return play.call(this);
+    };
+    const store = window.__appStorage;
+    store.setProxyUrl('http://127.0.0.1:9527');
+    store.setProgress('BVpreview', 67, 2943, 333);
+    window.__openVideo({ isBangumi: true, bvid: 'BVpreview', epid: 222, cid: 333, resumeMode: 'at', progress: 67 });
+    return localStorage.getItem('bili_progress');
+  });
+  await page.waitForFunction(() => window.__probe.nativeSources.length || window.__probe.loads || document.querySelector('.player-error'));
+  assert.deepEqual(await page.evaluate(() => window.__probe.nativeSources), [
+    { connected: true, value: clip.replace('https://', 'http://127.0.0.1:9527/proxy/') },
+  ]);
+  const video = page.locator('video');
+  await video.evaluate(v => {
+    Object.defineProperties(v, {
+      duration: { configurable: true, value: 180.18 },
+      readyState: { configurable: true, value: 4 },
+      paused: { configurable: true, value: false },
+      currentTime: { configurable: true, writable: true, value: v.currentTime },
+    });
+    for (const name of ['loadedmetadata', 'loadeddata', 'canplay', 'playing']) v.dispatchEvent(new Event(name));
+  });
+  await page.locator('.player-page .loading').waitFor({ state: 'hidden' });
+  if (await page.locator('.player-controls.hidden').count()) await page.keyboard.press('ArrowUp');
+  await page.locator('.player-page').getByText(/试看/).first().waitFor();
+  assert.equal(await page.evaluate(() => window.__probe.startedAt), 0, 'A preview must start at zero');
+  assert.equal(await video.evaluate(v => v.currentTime), 0, 'Metadata must not seek to the full episode resume point');
+  await video.evaluate(v => { v.currentTime = 42; });
+  await page.clock.fastForward(16000); // cross the periodic heartbeat
+  if (finish === 'ended') {
+    await page.locator('.related-card').nth(1).waitFor({ state: 'attached' });
+    await video.evaluate(v => { v.currentTime = v.duration; v.dispatchEvent(new Event('ended')); });
+    await page.locator('.recommendations-open').waitFor();
+    await page.clock.fastForward(11000);
+    assert.doesNotMatch(await page.locator('body').innerText(), /秒后自动播放/);
+  }
+  await leavePlayer(page);
+  assert.deepEqual(streams, [['222', '333', '80']], 'No retry or automatic next episode');
+  assert.equal(calls.playurl, 0, 'No fallback to the ordinary video endpoint');
+  assert.equal(await page.evaluate(() => window.__probe.loads), 0);
+  assert.equal(heartbeats, 0);
+  assert.equal(await page.evaluate(() => localStorage.getItem('bili_progress')), saved);
+});
+
 for (const mode of ['pgc-success','pgc-region','pgc-voucher']) await run('PGC result envelope and refusal: '+mode,mode,async(page,calls)=>{
  await page.evaluate(()=>window.__openVideo({isBangumi:true,epid:123,cid:456,resumeMode:'none'}));
  if(mode==='pgc-success') { await page.waitForFunction(()=>window.__probe.loads===1);assert.equal((await report(page)).startup.stages.url.hasStream,true); }
@@ -1069,7 +1132,11 @@ await run('Nerd info defaults hidden and keeps everyday quality controls','premi
 });
 await run('Nerd setting is reachable by wheel when signed out','fonts',async page=>{
  await page.locator('[data-focus-id="sidebar-13-0"]').click();
- await page.evaluate(async()=>{const {setFocus}=await import('/src/hooks/useFocus.js');setFocus('content-10-0')});
+ // Wait for sidebar entry before navigating. Use the running app's focus
+ // registry even when Vite has versioned the module URL after an edit.
+ await page.locator('.settings-row.focused[data-focus-id="content-0-0"]').waitFor();
+ for (let row = 0; row < 10; row++) await page.keyboard.press('ArrowDown');
+ await page.locator('.settings-row.focused[data-focus-id="content-10-0"]').waitFor();
  await page.mouse.move(1000,500);await page.mouse.wheel(0,120);
  await page.waitForFunction(()=>document.querySelector('.settings-row.focused')?.textContent.includes('Nerd'));
 });

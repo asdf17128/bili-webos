@@ -2,6 +2,8 @@
 // ADDING A LANGUAGE: copy this file to <code>.js, translate values, register
 // it in index.js DICTS. That's all.
 export default {
+  '试看': 'Preview',
+  '当前为试看片段': 'Playing a preview clip',
   '{n}个视频': '{n} videos',
   '查看投稿': 'View uploads',
   '返回搜索': 'Back to search',

@@ -14,7 +14,8 @@ import { adjacentAvailability, resolveAdjacentVideo } from './adjacentVideo';
 import { playPart, playAdvance, resumePosition } from './playIntent';
 import { getPlaybackMode } from './playbackMode';
 import { createStallMonitor, startPlaybackReport, updatePlaybackReport, countPlaybackEvent, bufferedAhead } from './playbackHealth';
-import { selectVideoRepresentation, webOSVideoLimit, listPreferredAudio, hasAudioRepresentations, createPlaybackAttemptPlan, inspectDolbyRepresentation, dolbySignalingFrameRateAllowed } from './mediaSelection';
+import { pgcPreviewUrl } from '../api/pgcPlayurl';
+import { proxyMediaUrl, selectVideoRepresentation, webOSVideoLimit, listPreferredAudio, hasAudioRepresentations, createPlaybackAttemptPlan, inspectDolbyRepresentation, dolbySignalingFrameRateAllowed } from './mediaSelection';
 import { createTargetDolby120Session, findDolbyTransformFailure } from './dolby120Transform';
 import { createDolbyRuntime } from './dolbyRuntime';
 import { createStartupTrace } from './startupTrace';
@@ -142,6 +143,9 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
   const [showControls, setShowControls] = useState(false);
   const [qualities, setQualities] = useState([]);
   const [currentQuality, setCurrentQuality] = useState(80);
+  // Effects registered once need the resolved access mode even on unmount.
+  const previewRef = useRef(false);
+  const [isPreview, setIsPreview] = useState(false);
   const [autoQuality, setAutoQuality] = useState(() => storage.getSettings().quality === 'auto');
   const [showQuality, setShowQuality] = useState(false);
   const [showRelated, setShowRelated] = useState(false);
@@ -334,10 +338,10 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
   // Three stable groups: engagement | transport | comments and settings.
   const loggedIn = !!storage.getAuth()?.SESSDATA;
   const CONTROLS = PRIMARY_CONTROLS;
-  const SETTINGS_CONTROLS = ['quality', 'speed', ...(subTracks.length > 0 ? ['subtitle'] : []), 'danmaku', 'danmakuSettings', ...(follow.available ? ['follow'] : [])];
+  const SETTINGS_CONTROLS = [...(isPreview ? [] : ['quality', 'speed']), ...(subTracks.length > 0 ? ['subtitle'] : []), 'danmaku', 'danmakuSettings', ...(follow.available ? ['follow'] : [])];
   const settingsControlsRef = useRef(SETTINGS_CONTROLS);
   settingsControlsRef.current = SETTINGS_CONTROLS;
-  const focusedSettingId = SETTINGS_CONTROLS.includes(settingsFocusId) ? settingsFocusId : 'quality';
+  const focusedSettingId = SETTINGS_CONTROLS.includes(settingsFocusId) ? settingsFocusId : SETTINGS_CONTROLS[0];
   const adjacent = adjacentAvailability({ video, navigation, cid: cidRef.current || video.cid, parts: partsList, related: relatedVideos });
   const disabledControls = new Set([
     ...(!loggedIn ? ['like', 'coin', 'fav', 'later'] : []),
@@ -774,7 +778,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
     cdnAutoRef.current?.setSource(null);
     retryRouteRef.current = null;
     setLoadError(false);
-    nativeModeRef.current = false; // fresh video always starts on DASH
+    nativeModeRef.current = false;
     setCurrentSpeed(1);            // 倍速 is per-video, never carried over
     setShowSpeedPanel(false);
     castReportState({ playState: 'loading' }).catch(() => {});
@@ -1030,6 +1034,21 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
               if (hint) { trace.fail(); setLoading(false); setErrorMsg(hint); setLoadError(true); return; }
               meta = res?.result || res?.data;
               dash = meta?.dash;
+              const clip = pgcPreviewUrl(res);
+              if (clip) {
+                // Only the supplied excerpt is playable. It has its own timeline
+                // and no quality ladder, independent of the full episode.
+                previewRef.current = true;
+                setIsPreview(true);
+                resumeProgress = 0;
+                pendingSeekRef.current = null;
+                await activeResult(player.unload(false));
+                nativeModeRef.current = true;
+                videoRef.current.src = proxyMediaUrl(clip, mediaProxyBase());
+                setStreamFormat({ video: QUALITY_MAP[meta.quality] || '', audio: '' });
+                loaded = true;
+                break;
+              }
               if (!dash) throw new Error('No DASH stream (bangumi — region/VIP locked?)');
               wantQn = fallbackQn != null ? fallbackQn
                 : (settings.quality === 'auto' ? undefined : settings.quality);
@@ -1087,6 +1106,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
             loaded = true;
           } catch (e) {
             if (cancelled(e)) return;
+            if (previewRef.current) throw e;
             // CDN failures have already used Shaka's segment retries. Changing
             // quality cannot repair a disconnected network.
             if (attempt === 1 && e?.category !== 3 && e?.category !== 4) throw e;
@@ -1106,8 +1126,13 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
         queueOrApplySeek(resumeProgress);
       }
 
-      selectBestVariant(player);
-      videoRef.current.play();
+      if (previewRef.current) {
+        await activeResult(videoRef.current.play());
+        showPlayerToast(t('当前为试看片段'));
+      } else {
+        selectBestVariant(player);
+        videoRef.current.play();
+      }
       setPlaying(true);
       setLoading(false);
       castReportState({ playState: 'playing' }).catch(() => {});
@@ -1127,13 +1152,13 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
           castReportState({ playState: 'end' }).catch(() => {});
           const media = videoRef.current;
           const completedAt = Number.isFinite(media?.duration) && media.duration > 0 ? media.duration : media?.currentTime;
-          if (video.bvid && cidRef.current && completedAt > 0) {
+          if (!previewRef.current && video.bvid && cidRef.current && completedAt > 0) {
             storage.setProgress(video.bvid, completedAt, completedAt, cidRef.current);
             reportHeartbeat(video.bvid, cidRef.current, completedAt, (Date.now() - startTimeRef.current) / 1000);
           }
           // 看完自动移出稍后再看(设置项,默认关)。只对**从稍后再看点开**的视频生效
           // ——否则会对着从没进过队列的视频白发一个删除请求。
-          if (!removedFromToView && video?.fromToView && storage.getSettings().toviewAutoRemove) {
+          if (!previewRef.current && !removedFromToView && video?.fromToView && storage.getSettings().toviewAutoRemove) {
             const aid = videoAidRef.current || video?.aid;
             if (aid) {
               removedFromToView = true;
@@ -1144,7 +1169,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
           }
           // PR #42 identified the missing playlist/part gate. Repeat is opt-in;
           // turning autoplay off must continue to mean stop (#27/#41).
-          const mode = manualPending ? 'stop' : getPlaybackMode(storage.getSettings());
+          const mode = manualPending || previewRef.current ? 'stop' : getPlaybackMode(storage.getSettings());
           if (mode === 'repeat') {
             try {
               const v = videoRef.current;
@@ -1290,7 +1315,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
       const pl = video?.playlist;
       const idx = video?.playlistIndex;
       const networkFailure = isNetworkFailure(err);
-      if (!networkFailure && getPlaybackMode(storage.getSettings()) === 'next' && pl && Array.isArray(pl) && typeof idx === 'number' && idx + 1 < pl.length && onPlayNext) {
+      if (!previewRef.current && !networkFailure && getPlaybackMode(storage.getSettings()) === 'next' && pl && Array.isArray(pl) && typeof idx === 'number' && idx + 1 < pl.length && onPlayNext) {
         onPlayNext(playAdvance({ ...pl[idx + 1], playlist: pl, playlistIndex: idx + 1 }));
         return;
       }
@@ -1299,7 +1324,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
       setRecoverable(networkFailure);
       castReportState({ playState: 'error', error: err?.message || 'load-failed' }).catch(() => {});
     }
-  }, [video, queueOrApplySeek, selectSubtitle, makeMtTrack]);
+  }, [video, queueOrApplySeek, selectSubtitle, makeMtTrack, showPlayerToast]);
 
   async function loadDash(player, dash, wantQn, position, isActive, trace, options = {}) {
     const measure = (key, fn) => trace ? trace.measure(key, fn) : fn();
@@ -1581,7 +1606,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
       castReportState({ playState: 'stop' }).catch(() => {});
       // Report the FINAL position on exit — the 15s interval alone leaves the
       // resume point up to 15s stale, which reads as "没续播上".
-      if (v && video?.bvid && cidRef.current && v.currentTime > 0) {
+      if (!previewRef.current && v && video?.bvid && cidRef.current && v.currentTime > 0) {
         const position = v.ended && Number.isFinite(v.duration) ? v.duration : v.currentTime;
         reportHeartbeat(video.bvid, cidRef.current, position, (Date.now() - startTimeRef.current) / 1000);
         // Local progress map: every list's cards draw the resume bar from this.
@@ -1611,7 +1636,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
   // Heartbeat
   useEffect(() => {
     const hb = setInterval(() => {
-      if (videoRef.current && video?.bvid && cidRef.current && !videoRef.current.paused) {
+      if (!previewRef.current && videoRef.current && video?.bvid && cidRef.current && !videoRef.current.paused) {
         reportHeartbeat(video.bvid, cidRef.current, videoRef.current.currentTime, (Date.now() - startTimeRef.current) / 1000);
         storage.setProgress(video.bvid, videoRef.current.currentTime, videoRef.current.duration || 0, cidRef.current);
       }
@@ -1623,7 +1648,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
     if (retryingRef.current || !mountedRef.current) return;
     retryingRef.current = true;
     const v = videoRef.current;
-    const progress = v?.currentTime > 0 ? v.currentTime : video.progress || 0;
+    const progress = !previewRef.current && v?.currentTime > 0 ? v.currentTime : video.progress || 0;
     onRetry({ ...video, ...episodeRef.current, cid: cidRef.current || video.cid, progress, resumeMode: 'at' }, automatic);
   }, [video, onRetry]);
 
@@ -1995,7 +2020,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
     setShowPlayerSettings(true); setShowControls(true); setFocusArea('settings');
     setSettingsFocusId(previous => {
       const target = id || previous;
-      return settingsControlsRef.current.includes(target) ? target : 'quality';
+      return settingsControlsRef.current.includes(target) ? target : settingsControlsRef.current[0];
     });
     if (controlsTimer.current) clearTimeout(controlsTimer.current);
   }, []);
@@ -2296,6 +2321,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
 
   // Change quality
   const changeQuality = useCallback(async (qn, persistPreference = true) => {
+    if (previewRef.current) return;
     const isBangumi = !!(video?.isBangumi || video?.epid || video?.seasonId);
     if ((!video?.bvid && !video?.aid && !isBangumi) || !shakaRef.current) return;
     const player = shakaRef.current;
@@ -2378,6 +2404,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
   // 倍速: apply for THIS video only (no persistence). Browser = plain
   // playbackRate; TV = native-pipeline swap (speed≠1) / back to DASH (speed=1).
   const applySpeed = useCallback(async (s) => {
+    if (previewRef.current) return;
     const generation = ++speedGenerationRef.current;
     const isActive = () => mountedRef.current && generation === speedGenerationRef.current;
     setCurrentSpeed(s);
@@ -2599,7 +2626,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
           setSettingsFocusId(previous => {
             const list = settingsControlsRef.current;
             const index = Math.max(0, list.indexOf(previous));
-            return list[Math.max(0, Math.min(list.length - 1, index + delta))] || 'quality';
+            return list[Math.max(0, Math.min(list.length - 1, index + delta))] || list[0];
           });
         } else if (e.key === 'Enter') {
           if (!e.repeat) pressControl(focusedSettingId);
@@ -3006,6 +3033,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
     : -1;
   const partIndicator = currentPartIndex >= 0 ? `P${currentPartIndex + 1}/${partsList.length}` : '';
   const playbackBadges = [
+    isPreview ? { key: 'preview', label: t('试看') } : null,
     streamFormat.video ? { key: 'quality', label: streamFormat.video } : null,
     currentSpeed !== 1 ? { key: 'speed', label: `${currentSpeed}x` } : null,
   ].filter(Boolean);

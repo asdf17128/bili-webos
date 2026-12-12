@@ -1,5 +1,7 @@
 // Spanish dictionary. Keys are the Chinese source strings (see index.js).
 export default {
+  '试看': 'Vista previa',
+  '当前为试看片段': 'Reproduciendo un avance',
   '{n}个视频': '{n} vídeos',
   '查看投稿': 'Ver vídeos',
   '返回搜索': 'Volver a la búsqueda',

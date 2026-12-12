@@ -98,7 +98,7 @@ async function run(name, mode, fn, scale) {
     if(mode==='quality-voucher' && calls.playurl>0) { calls.playurl++; return route.fulfill({json:{code:0,data:{v_voucher:'private'}}}); }
     if(mode==='risk-voucher') { calls.playurl++; return route.fulfill({json:{code:0,data:{v_voucher:'private'}}}); }
     calls.playurl++;(calls.requestedQualities||(calls.requestedQualities=[])).push(Number(u.searchParams.get('qn')));calls.events.push({type:'playurl',cid:u.searchParams.get('cid'),at:Date.now()});if(mode.startsWith('startup'))await new Promise(r=>setTimeout(r,500));
-    const qn=mode.startsWith('denied-segment-switch-')||mode==='quality-restore'||mode.startsWith('native-speed')?Number(u.searchParams.get('qn')||80):mode==='resolution-8k'?127:mode==='codec-fallback'?120:mode.startsWith('dolby')?126:80;
+    const qn=mode==='pgc-success'||mode.startsWith('denied-segment-switch-')||mode==='quality-restore'||mode.startsWith('native-speed')?Number(u.searchParams.get('qn')||80):mode==='resolution-8k'?127:mode==='codec-fallback'?120:mode.startsWith('dolby')?126:80;
     data={quality:qn,accept_quality:[qn,16],dash:{duration:100,video:[{id:qn,bandwidth:1000,baseUrl:'https://media.bilivideo.com/video',codecs:qn===126?'hvc1.2.4.L156.90':'avc1.640028',width:1920,height:1080,frameRate:mode==='dolby-120'?'120000/1001':mode==='dolby-unknown'?'':'60000/1001',SegmentBase:{Initialization:'0-51',indexRange:'52-70'}}],audio:[]}};
     if(mode.startsWith('denied-segment-')) {
       const fresh=mode==='denied-segment-switch-fresh'||(mode==='denied-segment-renewed'||mode==='denied-segment-host-persistent')&&calls.playurl>1;
@@ -941,6 +941,108 @@ await run('remote media keys support play pause toggle and ignore held repeats',
  assert.equal(await page.locator('.quality-panel').count(),0);
  assert.equal(await page.evaluate(()=>window.__probe.loads),1);
 });
+
+async function pgcFixture(page, episodes) {
+  const seasons = [], streams = [];
+  await page.route('**/pgc/view/web/season?**', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const id = params.get('ep_id') || params.get('season_id');
+    seasons.push(id);
+    return route.fulfill({ json: id ? { code: 0, result: {
+      season_id: 111, season_title: '本地测试剧集', episodes,
+    } } : { code: -400 } });
+  });
+  page.on('request', request => {
+    const { pathname, searchParams } = new URL(request.url());
+    if (pathname.endsWith('/pgc/player/web/v2/playurl')) {
+      streams.push([searchParams.get('ep_id'), searchParams.get('cid'), searchParams.get('qn')]);
+    }
+  });
+  return { seasons, streams };
+}
+
+for (const [shape, fields] of Object.entries({
+  'season URL': { url: 'https://www.bilibili.com/bangumi/play/ss111' },
+  'episode ID': { ep_id: 222 },
+  'season ID': { season_id: 111 },
+  'season with episodes': { season_id: 111, eps: [{ id: 222 }] },
+})) {
+  await run('PGC search keeps episode identity: ' + shape, 'pgc-success', async page => {
+    const { seasons, streams } = await pgcFixture(page, [{ id: 222, cid: 333, title: '1', aid: 405 }]);
+    await page.route('**/search/type?**', route => {
+      const type = new URL(route.request().url()).searchParams.get('search_type');
+      const result = type === 'video' ? { title: '普通视频', bvid: 'BVfixture123', author: '作者' }
+        : { ...fields, title: '本地测试剧集', media_id: 123, season_type_name: '番剧' };
+      return route.fulfill({ json: { code: 0, data: { numPages: 1, result: [result] } } });
+    });
+    await page.locator('.sidebar-item').filter({ hasText: '搜索' }).click();
+    await page.locator('.search-input').fill('本地测试剧集');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.search-results-grid .focused');
+    for (const key of ['ArrowUp', 'ArrowUp', 'ArrowRight']) await page.keyboard.press(key);
+    await page.locator('.video-card-title').filter({ hasText: '本地测试剧集' }).first().waitFor();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.player-error') || window.__probe.mpds.length > 0);
+    assert.equal(seasons[0], fields.ep_id || fields.eps ? '222' : '111', 'season lookup needs the correct season or episode ID');
+    assert.deepEqual(streams[0], ['222', '333', '80']);
+    await page.keyboard.press('ArrowUp');
+    await openSetting(page, 'quality');
+    await page.locator('.quality-option').filter({ hasText: '360P' }).click();
+    await page.waitForFunction(() => window.__probe.mpds.length >= 2 || document.querySelector('.player-error'));
+    assert.deepEqual(streams[1], ['222', '333', '16']);
+    assert.equal(seasons.length, 1, 'the episode shelf must reuse the startup lookup');
+    assert.equal(await page.locator('.player-error').count(), 0);
+  });
+}
+
+for (const [name, fields, expected] of [
+  ['unlisted episode', { epid: 999 }, ['999', null, '80']],
+  ['later CID', { seasonId: 111, cid: 334 }, ['223', '334', '80']],
+  ['unknown CID', { seasonId: 111, cid: 888 }, null],
+]) {
+  await run('PGC keeps explicit identity: ' + name, 'pgc-success', async page => {
+    const { streams } = await pgcFixture(page, [{ id: 222, cid: 333 }, { id: '223', cid: '334' }]);
+    await page.evaluate(fields => window.__openVideo({ isBangumi: true, ...fields }), fields);
+    if (expected) await page.waitForFunction(() => window.__probe.mpds.length > 0);
+    else await page.locator('.player-error').waitFor();
+    assert.deepEqual(streams, expected ? [expected] : []);
+  });
+}
+
+await run('PGC remote reaches an episode beyond the first 60', 'pgc-success', async page => {
+  const episodes = Array.from({ length: 64 }, (_, i) => ({ id: 222 + i, cid: 333 + i, title: String(i + 1) }));
+  const { streams } = await pgcFixture(page, episodes);
+  await page.evaluate(() => window.__openVideo({ isBangumi: true, seasonId: 111 }));
+  await page.locator('.related-card').first().waitFor({ state: 'attached' });
+  assert.equal(await page.locator('.related-card').count(), 60);
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  const focused = page.locator('.related-card.focused');
+  await focused.waitFor();
+  for (let row = 0; row < 15; row++) await page.keyboard.press('ArrowDown');
+  assert.match(await focused.innerText(), /61/);
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(() => window.__probe.mpds.length > 1);
+  assert.deepEqual(streams, [['222', '333', '80'], ['282', '393', '80']]);
+});
+
+await run('PGC autoplay advances within the season then stops', 'pgc-success', async page => {
+  const episodes = [{ id: 0 }, { id: '222', cid: 333, title: '1' }, { ep_id: 223, cid: 334, title: '2' }];
+  const { streams } = await pgcFixture(page, episodes);
+  await page.evaluate(() => window.__openVideo({ isBangumi: true, seasonId: 111 }));
+  await page.locator('.related-card').first().waitFor({ state: 'attached' });
+  const end = () => page.evaluate(() => document.querySelector('video').dispatchEvent(new Event('ended')));
+  await end();
+  await page.waitForFunction(() => window.__probe.mpds.length === 2 && document.querySelectorAll('.related-card').length === 2);
+  assert.deepEqual(streams, [['222', '333', '80'], ['223', '334', '80']]);
+  await end();
+  await page.locator('.recommendations-open').waitFor();
+  assert.doesNotMatch(await page.locator('body').innerText(), /秒后自动播放/);
+  assert.equal(await page.evaluate(() => window.__probe.mpds.length), 2);
+});
+
 for (const mode of ['pgc-success','pgc-region','pgc-voucher']) await run('PGC result envelope and refusal: '+mode,mode,async(page,calls)=>{
  await page.evaluate(()=>window.__openVideo({isBangumi:true,epid:123,cid:456,resumeMode:'none'}));
  if(mode==='pgc-success') { await page.waitForFunction(()=>window.__probe.loads===1);assert.equal((await report(page)).startup.stages.url.hasStream,true); }

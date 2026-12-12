@@ -8,6 +8,15 @@
 
 This log collects the release history previously included in the README. For earlier versions, see GitHub Releases. Unreleased entries describe the test branch, not the published package.
 
+## v2.8.0 search.1 — 本地测试
+
+- 搜索结果可用遥控器选择「视频」「番剧」「影视」「直播」「UP 主」。切换分类保留关键词，返回视频时保留排序，只有当前分类会加载下一页。
+- 直播结果直接打开直播间。选中 UP 主可查看搜索返回的投稿，再按「全部投稿」加载更多。请求失败时保留已有内容，返回搜索时仍选中原卡片。
+- 番剧和影视支持季链接、季 ID 和集 ID。切画质保留原集，长剧集可以继续向下翻，连播到季末停止。
+- 独立开发代理在首次访客搜索时补齐缺失的匿名会话。请求受限时展示明确提示，由用户选择是否重试。
+
+[分类扩展方式和验证范围](docs/SEARCH-CATEGORIES.md)
+
 ## v2.7.1 — 未发布
 
 - **切换画质**　起播时已切到备用音频地址的，切换画质会继续优先使用可用地址。媒体请求遇到 401 或 403 时，播放器会尝试同一音轨或视频轨的备用地址。切换失败时尽量恢复原画质、进度和暂停状态，恢复失败时提供重试。

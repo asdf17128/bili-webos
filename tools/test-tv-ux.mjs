@@ -399,8 +399,207 @@ await test('sort focus searches immediately and ignores a late previous order', 
   await page.waitForTimeout(750);
   assert.deepEqual(orders, ['', 'click', 'pubdate']);
   assert.ok((await page.locator('.video-card-title').first().innerText()).startsWith('pubdate'));
-  assert.equal(await focused(page), 'content-1-2');
+  assert.equal(await focused(page), 'content-2-2');
 });
+
+await test('search type filter switches between video bangumi and ft without losing focus or sorting state', async ({ page }) => {
+  const requests = [];
+  await page.route('**/search/type?**', async route => {
+    const u = new URL(route.request().url());
+    const type = u.searchParams.get('search_type') || 'video';
+    const pn = Number(u.searchParams.get('page') || 1);
+    requests.push({ type, pn });
+    if (type === 'media_bangumi' && pn === 1) await new Promise(resolve => setTimeout(resolve, 450));
+    if (type === 'video') {
+      return route.fulfill({ json: { code: 0, data: { numPages: 1, result: items('普通视频', 6) } } });
+    }
+    const base = pn === 1 ? 0 : 12;
+    const count = pn === 1 ? 12 : 4;
+    const prefix = type === 'media_bangumi' ? '番剧条目' : '影视条目';
+    const pgcItems = Array.from({ length: count }, (_, idx) => {
+      const i = base + idx;
+      return {
+        media_id: 9000 + i, season_id: 30000 + i,
+        title: `<em class="keyword">${prefix}</em> 第${i + 1}部`,
+        cover: `https://i0.hdslb.com/bfs/bangumi/pgc-${i}.jpg`,
+        season_type_name: type === 'media_bangumi' ? '番剧' : '电影',
+        areas: '日本', pubtime: 1700000000,
+        index_show: type === 'media_bangumi' ? `全${12 + i}话` : '',
+        url: `https://www.bilibili.com/bangumi/play/ss${30000 + i}`,
+        eps: [{ id: 500000 + i, title: '1' }],
+      };
+    });
+    return route.fulfill({ json: { code: 0, data: { numPages: type === 'media_bangumi' ? 2 : 1, result: pgcItems } } });
+  });
+  await page.route('**/pgc/view/web/season?**', route => {
+    const sp = new URL(route.request().url()).searchParams;
+    const ep = sp.get('ep_id'), ss = sp.get('season_id');
+    requests.push({ pgcSeason: ss || ep });
+    return route.fulfill({ json: { code: 0, result: { season_id: Number(ss || 30000), season_title: '番剧详情', episodes: [{ id: 500000, cid: 600000, title: '1', cover: 'https://i0.hdslb.com/bfs/bangumi/pgc-0.jpg' }] } } });
+  });
+  await page.route('**/pgc/player/web/v2/playurl?**', route => {
+    requests.push({ pgcPlay: new URL(route.request().url()).searchParams.get('ep_id') });
+    return route.fulfill({ json: { code: -10403, result: {} } });
+  });
+  await ready(page); await page.locator('.sidebar-item').filter({ hasText: '搜索' }).click();
+  await page.locator('.search-input').fill('柯南'); await page.keyboard.press('Enter');
+  await page.waitForFunction(() => document.querySelector('.search-results-grid .focused'));
+  assert.equal(await page.locator('.search-sorts').count(), 1);
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await focused(page), 'content-2-0');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await focused(page), 'content-1-0');
+  // Rapidly move across 番剧 -> 影视: delayed 番剧 response must not overwrite 影视
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForFunction(() => document.querySelector('.video-card-title')?.textContent.startsWith('影视条目'));
+  assert.equal(await page.locator('.search-sorts').count(), 0);
+  await page.waitForTimeout(550);
+  assert.ok((await page.locator('.video-card-title').first().innerText()).startsWith('影视条目'));
+  // Switch back to 番剧 and verify card badge, duration, pagination & ArrowDown/ArrowUp
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(() => document.querySelector('.video-card-title')?.textContent.startsWith('番剧条目'));
+  assert.equal(await page.locator('.video-card-live').first().innerText(), '番剧');
+  assert.equal(await page.locator('.video-card-duration').first().innerText(), '全12话');
+  await page.screenshot({ path: `${output}/search-bangumi.png` });
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await focused(page), 'content-2-1');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await focused(page), 'content-1-1');
+  // Scroll down to trigger page-2 loadMore and assert no season_id dedup collision
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
+  await page.waitForFunction(() => document.querySelectorAll('.search-results-grid .video-card').length === 16);
+  assert.equal(await focused(page), 'content-5-1');
+  // Open first bangumi card (row 2 col 0) -> triggers PGC playback API
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowUp');
+  assert.equal(await focused(page), 'content-2-1');
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await focused(page), 'content-2-0');
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.player-error');
+  assert.ok(requests.some(r => r.pgcPlay === '500000' && requests.some(s => s.pgcSeason === '500000')), JSON.stringify(requests));
+});
+
+async function enterSearch(page, keyword = '分类测试') {
+  await ready(page);
+  await page.locator('.sidebar-item').filter({ hasText: '搜索' }).click();
+  await page.locator('.search-input').fill(keyword);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.search-results-grid .focused');
+}
+
+await test('search category restriction stays on the chosen tab and retries only on OK', async ({ page }) => {
+  const queries = [];
+  await page.route('**/search/type?**', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const type = params.get('search_type');
+    queries.push({ type, keyword: params.get('keyword'), videoFilters: ['tids', 'order', 'duration'].some(k => params.has(k)) });
+    return route.fulfill({ json: type === 'video' ? { code: 0, data: { result: items('视频', 4) } }
+      : queries.length === 2 ? { code: -412 } : { code: 0, data: { result: [{ ep_id: 101, title: '恢复的节目' }] } } });
+  });
+  await enterSearch(page);
+  await page.locator('.search-type').filter({ hasText: '影视' }).click();
+  await page.getByText('当前搜索请求受限，请稍后重试').waitFor();
+  assert.equal(queries.length, 2);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await focused(page), 'content-2-0');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await focused(page), 'content-1-2');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.getByText('恢复的节目').waitFor();
+  assert.deepEqual(queries, ['video','media_ft','media_ft'].map(type => ({ type, keyword: '分类测试', videoFilters: type === 'video' })));
+  assert.equal(await page.locator('.search-type[aria-pressed=true]').innerText(), '影视');
+});
+
+await test('search creator previews survive rejected uploads and Back restores the same creator', async ({ page }) => {
+  let uploads = 0;
+  await page.route('**/search/type?**', route => {
+    const type = new URL(route.request().url()).searchParams.get('search_type');
+    const result = type === 'video' ? items('视频', 4) : [1, 2, 3, 4].map(mid => ({
+      mid, uname: '<em>创作者</em>' + mid, fans: mid * 100, videos: mid + 1,
+      res: [{ bvid: 'BVpreview' + mid, title: '预览投稿' + mid, duration: 60 }],
+    }));
+    return route.fulfill({ json: { code: 0, data: { result } } });
+  });
+  await page.route('**/space/wbi/arc/search?**', route => {
+    assert.equal(new URL(route.request().url()).searchParams.get('mid'), '2');
+    return route.fulfill({ json: ++uploads === 1 ? { code: -352 } : { code: 0, data: {
+      page: { count: 2 }, list: { vlist: [{ bvid: 'BVpreview2', title: '重复' }, { bvid: 'BVupload', title: '更多投稿', length: '4:03' }] },
+    } } });
+  });
+  await enterSearch(page);
+  await page.locator('.search-type').filter({ hasText: 'UP 主' }).click();
+  await page.getByText('创作者2', { exact: true }).waitFor();
+  await page.locator('.search-creator').nth(1).click();
+  await page.getByText('预览投稿2').waitFor();
+  assert.equal(uploads, 0);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.getByText('暂时只能显示部分投稿').waitFor();
+  assert.equal(await page.locator('.creator-videos .video-card').count(), 1);
+  await page.keyboard.press('Enter');
+  await page.getByText('更多投稿').waitFor();
+  assert.equal(await page.locator('.creator-videos .video-card').count(), 2);
+  await page.keyboard.press('Escape');
+  await page.locator('.search-creator.focused').waitFor();
+  assert.equal(await focused(page), 'content-2-1');
+  assert.equal(await page.locator('.search-creator.focused .video-card-title').innerText(), '创作者2');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await focused(page), 'content-1-4');
+  await page.keyboard.press('Escape');
+  assert.ok((await focused(page)).startsWith('sidebar-'));
+});
+
+await test('search live rooms open the live player, preserve video sort and skip empty categories', async ({ page }) => {
+  const orders = [];
+  await page.route('**/search/type?**', route => {
+    const p = new URL(route.request().url()).searchParams;
+    const type = p.get('search_type');
+    if (type === 'video') orders.push(p.get('order'));
+    const result = type === 'live_room' ? [{ roomid: 4567, title: '<em>音乐</em>现场', uname: '主播', online: 19 }]
+      : type === 'video' ? items('视频', 4) : [];
+    return route.fulfill({ json: { code: 0, data: { result } } });
+  });
+  await enterSearch(page);
+  await page.locator('.search-sort').nth(2).click();
+  await page.locator('.search-type').nth(1).click();
+  await page.getByText('未找到相关番剧').waitFor();
+  assert.equal(await page.locator('.search-sorts').count(), 0);
+  await page.locator('.search-type').nth(0).click();
+  await page.locator('.search-sort[aria-pressed=true]').filter({ hasText: '最新发布' }).waitFor();
+  assert.deepEqual(orders, ['', 'pubdate', 'pubdate']);
+  await page.locator('.search-type').nth(3).click();
+  await page.getByText('音乐现场').waitFor();
+  const live = page.waitForRequest(r => new URL(r.url()).searchParams.get('room_id') === '4567');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await live;
+  await page.locator('.player-page').waitFor();
+});
+
+for (const [language,cols,scale] of [['zh',3,1],['es',2,1.4],['en',4,1.4]]) {
+  await test('search first row keeps heading and categories visible ' + language, async ({ page }) => {
+    await ready(page);
+    await page.locator('.sidebar-item').first().click();
+    await page.locator('.search-input').fill('电影');
+    await page.keyboard.press('Enter');
+    await page.locator('.search-results-grid .video-card.focused').waitFor();
+    await page.waitForFunction(() => !document.querySelector('.search-results-grid .focused').getAnimations?.().length);
+    await page.waitForTimeout(500); // wait for smooth scrollIntoView to settle
+    const layout = await page.evaluate(() => {
+      const root = document.querySelector('.search-container').getBoundingClientRect();
+      const tabs = [...document.querySelectorAll('.search-type')].map(e => e.getBoundingClientRect());
+      return {
+        heading: document.querySelector('.search-container h1').getBoundingClientRect().top - root.top,
+        bottom: document.querySelector('.search-results-grid .focused').getBoundingClientRect().bottom - root.bottom,
+        overflow: tabs.some(r => r.right > root.right || r.left < root.left),
+      };
+    });
+    await page.screenshot({ path: output + '/search-video-' + language + '.png' });
+    assert.ok(layout.heading >= 0 && layout.bottom <= 0 && !layout.overflow, JSON.stringify(layout));
+  }, { language, cols, scale });
+}
 
 await test('latest search wins even if an older response arrives last', async ({ page }) => {
   await ready(page); await page.locator('.sidebar-item').filter({ hasText: '搜索' }).click();
@@ -415,7 +614,7 @@ await test('search network failures have their own retry state', async ({ page }
   await ready(page); await page.locator('.sidebar-item').filter({ hasText: '搜索' }).click();
   await page.locator('.search-input').fill('网络失败'); await page.keyboard.press('Enter');
   await page.getByText('搜索暂时不可用', { exact: true }).waitFor();
-  assert.equal(await focused(page), 'content-2-0');
+  assert.equal(await focused(page), 'content-3-0');
   assert.equal(await page.getByText('未找到相关视频').count(), 0);
 });
 const loginTrace = page => page.evaluate(async () => {

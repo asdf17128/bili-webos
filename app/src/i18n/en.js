@@ -2,6 +2,13 @@
 // ADDING A LANGUAGE: copy this file to <code>.js, translate values, register
 // it in index.js DICTS. That's all.
 export default {
+  '{n}个视频': '{n} videos',
+  '查看投稿': 'View uploads',
+  '返回搜索': 'Back to search',
+  '暂时只能显示部分投稿': 'Only some uploads are available right now',
+  '投稿加载失败': 'Could not load uploads',
+  '暂无投稿': 'No uploads yet',
+  '全部投稿': 'All uploads',
   '加载更多结果': 'Load more results',
   '综合排序': 'Relevance',
   '最多播放': 'Most viewed',
@@ -535,4 +542,16 @@ export default {
   "当前片段暂无人物遮罩": "No person mask at this point in the video",
   "当前时间": "Current time",
   "{time} 结束": "Ends at {time}",
+  "搜索类型": "Search type",
+  "搜索排序": "Sort order",
+  "视频": "Videos",
+  "番剧": "Anime",
+  "影视": "Movies & TV",
+  "未找到相关番剧": "No anime found",
+  "未找到相关影视": "No movies or TV shows found",
+  "UP 主": "Creators",
+  "未找到相关 UP 主": "No creators found",
+  "未找到相关直播": "No live streams found",
+  "当前搜索请求受限，请稍后重试": "Search is temporarily restricted. Try again later.",
+  "搜索视频、番剧、影视、直播或 UP 主": "Search videos, anime, movies, live streams or creators",
 };

@@ -41,7 +41,6 @@ async function test(name,fn,mode='normal') {
   if(mode==='danmaku' && u.pathname.endsWith('/getDanmuInfo'))return route.fulfill({json:{code:0,data:{token:'local-test-only',host_list:[]}}});
   if(u.pathname.endsWith('/getRoomPlayInfo')) {
    infoCalls++;
-   if(mode==='slow')await new Promise(r=>setTimeout(r,800));
    if(mode==='empty')return route.fulfill({json:{code:0,data:{}}});
    const qn=Number(u.searchParams.get('qn')||250);
    const ladder=mode==='ladder'?[10000,400,250,150,80]:[10000,250];
@@ -153,9 +152,25 @@ await test('startup budget preserves every decoder quality rung',async page=>{
  assert.match(await page.evaluate(()=>window.__sources[4]),/qn=80/);
 },'ladder');
 await test('late stream response after exit cannot attach media',async page=>{
- await open(page);await page.keyboard.press('Backspace');await page.waitForTimeout(1000);
- assert.equal(await page.evaluate(()=>window.__sources.length),0);
-},'slow');
+ // Pressing Back before React commits the room never exercises a late response.
+ // Hold the actual request until the live player has unmounted.
+ let release;
+ const gate = new Promise(resolve => { release = resolve; });
+ const pattern = '**/getRoomPlayInfo?**';
+ await page.route(pattern, async route => { await gate; await route.fallback(); });
+ try {
+  const pending = page.waitForRequest(pattern);
+  await open(page);
+  await pending;
+  await page.keyboard.press('Backspace');
+  await page.locator('.player-page').waitFor({state:'detached'});
+  const result = page.waitForResponse(pattern);
+  release();
+  await (await result).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.deepEqual(await page.evaluate(()=>window.__sources),[]);
+ } finally { release(); }
+});
 await test('empty play info ends with retryable error',async page=>{
  await page.clock.install();await open(page);
  for(let i=0;i<4;i++){await page.clock.runFor(4000);await page.waitForTimeout(100);}

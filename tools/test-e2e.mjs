@@ -3,6 +3,7 @@
 // Run: node test-e2e.mjs
 
 import crypto from 'node:crypto';
+import { searchParams } from '../app/src/api/searchCategories.js';
 
 const PROXY = 'http://localhost:9527';
 let passed = 0;
@@ -68,7 +69,7 @@ async function run() {
     const subKey = nav.data?.wbi_img?.sub_url?.split('/').pop().split('.')[0];
     if (imgKey && subKey) {
       mixinKey = getMixinKey(imgKey + subKey);
-      ok('WBI keys', `imgKey=${imgKey.slice(0, 8)}... subKey=${subKey.slice(0, 8)}...`);
+      ok('WBI keys', 'present');
     } else {
       fail('WBI keys', 'Missing keys in nav response');
     }
@@ -81,7 +82,7 @@ async function run() {
   try {
     const qr = await fetchJSON(`${PROXY}/proxy/passport.bilibili.com/x/passport-login/web/qrcode/generate`);
     if (qr.code === 0 && qr.data?.qrcode_key) {
-      ok('QR generate', `key=${qr.data.qrcode_key.slice(0, 12)}...`);
+      ok('QR generate', 'present');
     } else {
       fail('QR generate', `code=${qr.code} msg=${qr.message}`);
     }
@@ -118,7 +119,7 @@ async function run() {
 
   // Test 6: Search
   try {
-    const q = signWbi({ search_type: 'video', keyword: '猫', page: 1, page_size: 3, duration: 0, order: '', tids: 0 }, mixinKey);
+    const q = signWbi(searchParams({ type: 'video', keyword: '猫', pageSize: 3 }), mixinKey);
     const search = await fetchJSON(`${PROXY}/proxy/api.bilibili.com/x/web-interface/search/type?${q}`);
     if (search.code === 0 && search.data?.result?.length > 0) {
       ok('Search', `${search.data.result.length} results for "猫"`);

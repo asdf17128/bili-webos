@@ -8,12 +8,12 @@ export function FocusButton({ id = 'content-0-0', row = 0, col = 0, onSelect, on
     className={`tv-action ${className}${isFocused ? ' focused' : ''}`}>{children}</button>;
 }
 
-export default function PageState({ title, description, action, onAction, row = 0 }) {
+export default function PageState({ title, description, action, onAction, onNavigate, row = 0 }) {
   return <div className="page-state" role="status" aria-live="polite">
     <div className="page-state-symbol" aria-hidden="true">◇</div>
     <h2>{title}</h2>
     {description && <p>{description}</p>}
-    {action && <FocusButton id={`content-${row}-0`} row={row} onSelect={onAction}>{action}</FocusButton>}
+    {action && <FocusButton id={`content-${row}-0`} row={row} onSelect={onAction} onNavigate={onNavigate}>{action}</FocusButton>}
   </div>;
 }
 

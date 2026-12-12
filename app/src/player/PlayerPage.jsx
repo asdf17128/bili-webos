@@ -4,6 +4,7 @@ import { createDanmakuSegments } from './danmakuSegments';
 import { mediaKeyAction } from './mediaKeys';
 import NerdInfo from './NerdInfo';
 import { requestedQuality } from '../utils/qualityPreference';
+import { positiveId } from '../utils/pgcIdentity';
 import Icon from '../components/Icon';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import './playerControls.css';
@@ -105,6 +106,9 @@ export default function RecoverablePlayer(props) {
     onRetry={retry} isRetry={!!attempt.video} autoRetryDelay={attempt.used < 2 ? 8000 * (attempt.used + 1) : 0} />;
 }
 
+const EPISODE_BATCH = 60;
+const episodeId = ep => positiveId(ep?.id) || positiveId(ep?.ep_id);
+
 const PRIMARY_CONTROLS = ['like', 'coin', 'fav', 'later', 'prev', 'play', 'next', 'comments', 'settings'];
 const engagementRelation = data => ({
   liked: !!(data.like || data.attitude > 0),
@@ -193,6 +197,8 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
   const retryingRef = useRef(false);
   const [ended, setEnded] = useState(false);
   const [relatedVideos, setRelatedVideos] = useState([]);
+  const [episodeLimit, setEpisodeLimit] = useState(EPISODE_BATCH);
+  const episodeRef = useRef(null);
   // Multi-part (分P) videos: the parts replace 相关推荐 with a 选集 list, and
   // playing one auto-advances to the next part on end (#11).
   const [isMultiP, setIsMultiP] = useState(false);
@@ -775,30 +781,49 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
     try {
       let cid = video.cid;
       let resumeProgress = video.resumeMode === 'none' ? 0 : (video.progress || 0); // seconds
-      let epid = video.epid;
-      let seasonId = video.seasonId;
+      let epid = positiveId(video.epid);
+      // One season response per playback, shared by startup and the episode
+      // shelf. With both IDs supplied, defer the lookup until after first frame.
+      let seasonRequest;
+      const readSeason = () => {
+        if (!seasonRequest) {
+          seasonRequest = trace.measure('view', () => getBangumiInfo({ epid, seasonId: video.seasonId })).then(info => {
+            const season = info?.result || info?.data;
+            if (info?.code !== 0 || !Array.isArray(season?.episodes)) throw new Error('No season episodes');
+            return season;
+          });
+        }
+        return activeResult(seasonRequest);
+      };
       let ownerMid = video.owner?.mid || null;
       let playerMeta = null, playerMetaCid = null, initialPlay = null, initialCid = null;
       let replyCount = video.stat?.reply || 0;   // 评论数打底(见下面的 setCommentCount)
       let ownerName = video.owner?.name || '';
 
       if (isBangumi) {
+        if (!epid && !video.seasonId) throw new Error('Missing episode or season ID');
         let episodeAid = video.aid || null;
-        // Bangumi (PGC): resolve the episode's cid (and a concrete epid) from
-        // the season listing when the history/feed item didn't carry them.
         if (!cid || !epid) {
           try {
-            const info = await activeResult(trace.measure('view', () => getBangumiInfo({ epid, seasonId })));
-            const result = info?.result || info?.data || {};
-            const eps = result.episodes || [];
-            let ep = epid ? eps.find(e => String(e.id) === String(epid)) : null;
-            if (!ep) ep = eps[0];
-            if (ep) { epid = ep.id || epid; cid = cid || ep.cid; episodeAid = ep.aid || episodeAid; }
-            if (!video.title && result.season_title) setVideoTitle(result.season_title);
-            seasonId = seasonId || result.season_id;
-          } catch (e) { console.warn('[bangumi] season info failed:', e?.message || e); }
+            const season = await readSeason();
+            // Only a season-level selection may default to its first episode.
+            // An explicit episode can be a special absent from the main list.
+            const eps = season.episodes;
+            const ep = epid ? eps.find(e => episodeId(e) === epid)
+              : cid ? eps.find(e => episodeId(e) && positiveId(e.cid) === Number(cid)) : eps.find(episodeId);
+            if (ep) {
+              epid = episodeId(ep);
+              cid = cid || positiveId(ep.cid);
+              episodeAid = positiveId(ep.aid) || episodeAid;
+            }
+            if (!video.title && season.season_title) setVideoTitle(season.season_title);
+          } catch (e) {
+            if (cancelled(e) || !epid) throw e;
+            // An explicit ep_id can still be used without cid.
+          }
         }
-        if (!epid && !cid) throw new Error('No bangumi epid/cid');
+        if (!epid) throw new Error('No matching episode');
+        episodeRef.current = { epid, cid, aid: episodeAid };
         videoAidRef.current = episodeAid;
       }
       // UGC: always fetch the view so we have the 分P page list + aid (needed
@@ -1164,7 +1189,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
           // (only when not inside a favorites playlist).
           const parts = partsRef.current;
           if (mode === 'next' && !pl && parts.length > 1 && onPlayNext) {
-            const pi = parts.findIndex(p => p.cid === cidRef.current);
+            const pi = parts.findIndex(p => isBangumi ? p.epid === epid : p.cid === cidRef.current);
             if (pi >= 0 && pi + 1 < parts.length) {
               onPlayNext(playAdvance({ ...parts[pi + 1] }));
               return;
@@ -1180,7 +1205,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
           setFocusArea('related');
           setFocusIdx(0);
           // YouTube-style autoplay next — 可在设置里关 (#27):关了就停在推荐列表等手动选。
-          if (mode === 'next' && !playlistFailed && relatedRef.current.length > 0 && getPlaybackMode(storage.getSettings()) === 'next') setEndNextIn(10);
+          if (!isBangumi && mode === 'next' && !playlistFailed && relatedRef.current.length > 0 && getPlaybackMode(storage.getSettings()) === 'next') setEndNextIn(10);
         } finally {
           if (ownsAdjacentLock) {
             adjacentBusyRef.current = false;
@@ -1206,14 +1231,15 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
       if (isBangumi) {
         // "相关推荐" → the season's episode list; each plays via the PGC path.
         afterFirstFrame(async () => { try {
-          const info = await activeResult(getBangumiInfo({ epid, seasonId }));
-          const result = info?.result || info?.data || {};
-          const eps = (result.episodes || []).map(e => ({
-            isBangumi: true, epid: e.id, cid: e.cid,
+          const result = await readSeason();
+          const eps = result.episodes.filter(episodeId).map(e => ({
+            isBangumi: true, seasonId: positiveId(result.season_id) || video.seasonId,
+            epid: episodeId(e), cid: positiveId(e.cid), aid: positiveId(e.aid),
             title: e.long_title ? t('第{n}话', { n: e.title }) + ' ' + e.long_title : (e.share_copy || t('第{n}话', { n: e.title })),
             pic: e.cover, owner: { name: result.season_title || '' },
           }));
-          setRelatedVideos(eps.slice(0, 60));   // 番剧选集是全量的,没有"加载更多",不预取
+          partsRef.current = eps; // Advance in season order, never loop to recommendation #1.
+          setRelatedVideos(eps);
         } catch {} });
       } else {
         // UGC. Build the 选集 (分P or 合集) if present, kept SEPARATE from 相关推荐
@@ -1598,7 +1624,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
     retryingRef.current = true;
     const v = videoRef.current;
     const progress = v?.currentTime > 0 ? v.currentTime : video.progress || 0;
-    onRetry({ ...video, cid: cidRef.current || video.cid, progress, resumeMode: 'at' }, automatic);
+    onRetry({ ...video, ...episodeRef.current, cid: cidRef.current || video.cid, progress, resumeMode: 'at' }, automatic);
   }, [video, onRetry]);
 
   useEffect(() => {
@@ -2311,7 +2337,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
       pendingSeekRef.current = null;
       const cid = video.cid || cidRef.current;
       const requestQn = requestedQuality(qn);
-      const res = await switchTrace.measure('url', () => isBangumi ? getBangumiPlayUrl({ epid: video.epid, cid }, requestQn) : getPlayUrl(video, cid, requestQn));
+      const res = await switchTrace.measure('url', () => isBangumi ? getBangumiPlayUrl(episodeRef.current, requestQn) : getPlayUrl(video, cid, requestQn));
       if (!isActive()) return;
       switchHint = apiErrorHint(playurlErrorCode(res), { loggedIn: !!storage.getAuth()?.SESSDATA });
       if (switchHint) throw new Error('Playback API rejected quality switch');
@@ -2833,6 +2859,15 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
   }, [showPlayerSettings, focusedSettingId, closePlayerSettings, returnToSettings, endLikeHold, showDanmakuSettings, focusArea, focusIdx, qualities, showControls, showQuality, showRelated, showSubPanel, showSpeedPanel, applySpeed, ended, endNextIn, relatedVideos, partsList, isMultiP, panelTab, upVideos, comments, loadUpVideos, loadComments, onBack, onPlayNext, openControls, hideControlsLater, openRelatedPanel, closeRelatedPanel, endRelHold, changeQuality, scrubBy, commitScrub, clearScrub, subTracks, subLan, subOptions, applySubOption, fetchSubBody, pressControl, startLikeHold, pressComment, showCommentRail, recoverable, errorAction, retryPlayback]);
 
   const previewVideos = panelTab === 'parts' ? partsList : panelTab === 'up' ? upVideos : relatedVideos;
+  // Keep the whole season for transport controls. Mount the next batch of
+  // cards only when the remote or wheel reaches the last two visible rows.
+  const shelfVideos = React.useMemo(() => panelTab === 'related' && previewVideos[0]?.isBangumi
+    ? previewVideos.slice(0, episodeLimit) : previewVideos, [previewVideos, panelTab, episodeLimit]);
+  useEffect(() => {
+    if (focusArea === 'related' && shelfVideos.length < previewVideos.length && focusIdx >= episodeLimit - 8) {
+      setEpisodeLimit(n => n + EPISODE_BATCH);
+    }
+  }, [focusArea, focusIdx, shelfVideos.length, previewVideos.length, episodeLimit]);
   const chooseRecommendation = useCallback(rv => {
     if (showRelated) onPlayNext?.(panelTab === 'parts' ? playPart(rv) : rv);
   }, [showRelated, onPlayNext, panelTab]);
@@ -3341,14 +3376,13 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
             </div>
 
             <div className="player-related-scroll">{(() => {
-              const list = panelTab === 'parts' ? partsList : panelTab === 'up' ? upVideos : relatedVideos;
-              if (list.length === 0) {
+              if (shelfVideos.length === 0) {
                 return <div style={{ color: '#888', fontSize: 18, padding: '20px 4px' }}>
                   {panelTab === 'up' ? (upMidRef.current ? t('加载中…') : t('暂无 UP 主信息')) : panelTab === 'parts' ? t('暂无选集') : t('暂无相关推荐')}
                 </div>;
               }
               return (
-                <PlayerRecommendationGrid list={list} panelTab={panelTab} currentCid={cidRef.current}
+                <PlayerRecommendationGrid list={shelfVideos} panelTab={panelTab} currentCid={cidRef.current}
                   focusedIndex={focusArea === 'related' ? focusIdx : -1} onChoose={chooseRecommendation} onHover={hoverRecommendation} />
               );
             })()}</div>

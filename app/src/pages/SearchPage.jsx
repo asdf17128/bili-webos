@@ -1,10 +1,12 @@
 import React, { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
-import { searchVideo, searchSuggest, getHotSearches } from '../api/client';
+import { fetchSearchPage, searchSuggest, getHotSearches } from '../api/client';
+import { SEARCH_CATEGORIES, searchCategory } from '../api/searchCategories';
 import { storage } from '../utils/storage';
-import { useFocusable, setFocus, onFocusChange, getCurrentFocusId, registerFocusable, unregisterFocusable } from '../hooks/useFocus';
+import { useFocusable, setFocus, onFocusChange, getCurrentFocusId, isHoverDriven, registerFocusable, unregisterFocusable } from '../hooks/useFocus';
 import VideoCard from '../components/VideoCard';
 import Icon from '../components/Icon';
-import PageState, { GridSkeleton } from '../components/PageState';
+import { CreatorCard, CreatorVideos } from '../components/SearchCreator';
+import PageState, { FocusButton, GridSkeleton } from '../components/PageState';
 import { t } from '../i18n';
 
 // YouTube-style search: the box is a real <input> — selecting it raises the
@@ -24,35 +26,26 @@ const RecItem = React.memo(function RecItem({ id, row, col = 0, icon, rank, labe
   );
 });
 
-async function fetchSearchPage(query, page, order) {
-  const res = await searchVideo(query, page, 20, order);
-  if (res?.code !== 0 || !res.data) throw new Error('Search failed');
-  const items = (res?.data?.result || []).map(item => ({
-        ...item,
-        title: item.title?.replace(/<[^>]+>/g, '') || '',
-        pic: item.pic,
-        bvid: item.bvid,
-        owner: { name: item.author },
-        stat: { view: item.play },
-        duration: item.duration,
-      }));
-  const pages = Number(res.data.numPages);
-  return { items, more: pages > 0 ? page < pages : items.length >= 20 };
-}
-
-const sortOptions = [['', '综合排序'], ['click', '最多播放'], ['pubdate', '最新发布']];
-
-function SortButton({ index, selected, onSelect }) {
-  const id = 'content-1-' + index;
-  const { props } = useFocusable({ id, row: 1, col: index, onSelect });
+function FilterButton({ id, row, col, selected, className, label, onSelect, onNavigate }) {
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
+  const handleSelect = useCallback(() => { onSelectRef.current?.(); }, []);
+  const { props } = useFocusable({ id, row, col, onSelect: handleSelect, onNavigate });
   useLayoutEffect(() => onFocusChange(focused => {
-    if (focused === id) onSelect();
-  }), [id, onSelect]);
-  return <button type="button" {...props} aria-pressed={selected} className="tv-action search-sort">{t(sortOptions[index][1])}</button>;
+    if (focused === id && !isHoverDriven()) onSelectRef.current?.();
+  }), [id]);
+  return <button type="button" {...props} aria-pressed={selected} className={`tv-action ${className}`}>{label}</button>;
 }
 
-export default function SearchPage({ onPlayVideo }) {
+export default function SearchPage({ onPlayVideo, backRef }) {
   const RESULT_COLS = Math.min(4, Math.max(2, storage.getSettings().gridCols || 3));
+  const [creator, setCreator] = useState(null);
+  const restore = useRef(null);
+  const openCreator = useCallback(item => {
+    restore.current = { id: getCurrentFocusId(), top: scrollRef.current?.scrollTop || 0 };
+    setCreator(item);
+  }, []);
+  const closeCreator = useCallback(() => setCreator(null), []);
   const [keyword, setKeyword] = useState('');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -78,12 +71,23 @@ export default function SearchPage({ onPlayVideo }) {
   // Match useFocusable's commit phase so unmount cannot unregister the next
   // page's content-0-0 after that page has already registered it.
   useLayoutEffect(() => {
+    if (creator) {
+      if (backRef) backRef.current = closeCreator;
+      return () => { if (backRef) backRef.current = null; };
+    }
     // NB: do NOT setFocus here — the search page also mounts on sidebar *preview*
     // (arrowing onto 搜索), and stealing focus into the box would break sidebar
     // navigation. App's selectPage → focusFirstContent moves focus in on OK.
     registerFocusable('content-0-0', { row: 0, col: 0, group: 'content', onSelect: focusInput });
     return () => unregisterFocusable('content-0-0');
-  }, [focusInput]);
+  }, [focusInput, creator, closeCreator, backRef]);
+
+  useLayoutEffect(() => {
+    if (creator || !restore.current) return;
+    scrollRef.current.scrollTop = restore.current.top;
+    setFocus(restore.current.id);
+    restore.current = null;
+  }, [creator]);
 
   // Trending searches for the idle state.
   useEffect(() => {
@@ -96,17 +100,36 @@ export default function SearchPage({ onPlayVideo }) {
   const [moreStatus, setMoreStatus] = useState('');
   const pageLock = useRef(null);
   const scrollRef = useRef(null);
-  const [order, setOrder] = useState('');
-  const activeOrder = useRef('');
+  const [searchType, setSearchType] = useState(SEARCH_CATEGORIES[0].type);
+  const category = searchCategory(searchType);
+  const sortOptions = category.sorts || [];
+  const activeType = useRef(searchType);
+  const [orders, setOrders] = useState({});
+  const order = orders[searchType] ?? sortOptions[0]?.[0] ?? '';
+  const activeOrder = useRef(order);
+  const currentQuery = useRef(null);
   const [composing, setComposing] = useState(false);
-  const doSearch = useCallback(async (term, preview = false, requestedOrder = order) => {
+  const activeTypeIndex = Math.max(0, SEARCH_CATEGORIES.findIndex(({type}) => type === searchType));
+  const activeOrderIndex = Math.max(0, sortOptions.findIndex(([v]) => v === order));
+  const resultsStartRow = sortOptions.length ? 3 : 2;
+  const filterFocus = sortOptions.length ? `content-2-${activeOrderIndex}` : `content-1-${activeTypeIndex}`;
+  const toFilter = direction => direction === 'up' ? filterFocus : undefined;
+  const Card = category.target === 'creator' ? CreatorCard : VideoCard;
+  const selectResult = category.target === 'creator' ? openCreator : onPlayVideo;
+
+  const doSearch = useCallback(async (term, preview = false, requestedOrder = order, requestedType = searchType) => {
     const q = (term != null ? term : keywordRef.current).trim();
     if (!q) return;
     const requestId = ++requestRef.current;
+    const query = { keyword: q, type: requestedType, order: requestedOrder };
+    currentQuery.current = query;
+    resultFocusRef.current = false;
     pageLock.current = null;
     setNextPage(null);
     setMoreStatus('');
     lastSearchedRef.current = q;
+    activeType.current = requestedType;
+    activeOrder.current = requestedOrder;
     setKeyword(q);
     setLoading(true);
     setError(false); setResults([]);
@@ -118,28 +141,24 @@ export default function SearchPage({ onPlayVideo }) {
       inputRef.current?.blur();
       setFocus('content-0-0');
     }
-    let items = [];
     try {
-      const page = await fetchSearchPage(q, 1, requestedOrder);
+      const page = await fetchSearchPage(query);
       if (requestId !== requestRef.current) return;
-      items = page.items;
-      setNextPage(page.more ? 2 : null);
-      setResults(items);
+      setNextPage(page.nextPage);
+      setResults(page.items);
     } catch (err) {
       if (requestId !== requestRef.current) return;
-      console.error('Search error:', err);
-      setResults([]);
-      setError(true);
+      setError(err?.code === -412 || err?.code === -352 ? 'restricted' : 'failed');
     }
     resultFocusRef.current = !preview && getCurrentFocusId() === 'content-0-0';
     setLoading(false);
-  }, [order]);
+  }, [order, searchType]);
 
   useEffect(() => {
     if (loading || mode !== 'results' || !resultFocusRef.current) return;
     resultFocusRef.current = false;
-    if (getCurrentFocusId() === 'content-0-0') setFocus(results.length || error ? 'content-2-0' : 'content-0-0');
-  }, [loading, mode, results, error]);
+    if (getCurrentFocusId() === 'content-0-0') setFocus(results.length || error ? `content-${resultsStartRow}-0` : 'content-0-0');
+  }, [loading, mode, results, error, resultsStartRow]);
 
   useEffect(() => {
     const q = keyword.trim();
@@ -150,33 +169,29 @@ export default function SearchPage({ onPlayVideo }) {
     return () => clearTimeout(timer);
   }, [keyword, composing, mode, doSearch]);
 
+  // An observer callback queued before a filter change must not fetch a page
+  // for the new filter or append old results to it.
+  const query = currentQuery.current;
   const loadMore = useCallback(async () => {
-    if (!nextPage || pageLock.current !== null) return;
+    if (!nextPage || query !== currentQuery.current || pageLock.current !== null) return;
     const generation = requestRef.current;
     pageLock.current = generation;
     setMoreStatus('正在加载更多…');
     try {
-      const page = await fetchSearchPage(lastSearchedRef.current, nextPage, order);
+      const page = await fetchSearchPage({ ...query, page: nextPage }, results);
       if (generation !== requestRef.current) return;
-      const seen = new Set(results.map(v => v.bvid || v.aid));
-      const fresh = page.items.filter(v => {
-        const id = v.bvid || v.aid;
-        if (seen.has(id)) return false;
-        seen.add(id);
-        return true;
-      });
-      setResults(results.concat(fresh));
-      setNextPage(page.more && page.items.length ? nextPage + 1 : null);
+      setResults(page.items);
+      setNextPage(page.nextPage);
       setMoreStatus('');
     } catch {
       if (generation === requestRef.current) setMoreStatus('重试');
     } finally {
       if (pageLock.current === generation) pageLock.current = null;
     }
-  }, [nextPage, order, results]);
+  }, [nextPage, query, results]);
 
   useEffect(() => {
-    if (mode !== 'results' || !nextPage || moreStatus || loading) return;
+    if (creator || mode !== 'results' || !nextPage || moreStatus || loading) return;
     const root = scrollRef.current;
     const card = root?.querySelector('.search-results-grid > :last-child');
     if (!card) return;
@@ -205,9 +220,7 @@ export default function SearchPage({ onPlayVideo }) {
       root.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);
     };
-  }, [mode, nextPage, moreStatus, loading, loadMore]);
-
-  const submit = useFocusable({ id: 'content-0-1', row: 0, col: 1, onSelect: () => doSearch() });
+  }, [creator, mode, nextPage, moreStatus, loading, loadMore]);
 
   // Debounced autocomplete as the user types / dictates.
   const suggestTimer = useRef(null);
@@ -224,6 +237,7 @@ export default function SearchPage({ onPlayVideo }) {
   }, [keyword]);
 
   const onInputChange = useCallback((e) => {
+    currentQuery.current = null;
     requestRef.current++; // An older search must never replace this newer edit.
     setLoading(false); setError(false); resultFocusRef.current = false;
     setKeyword(e.target.value);
@@ -241,15 +255,18 @@ export default function SearchPage({ onPlayVideo }) {
       e.preventDefault();
       e.nativeEvent.stopImmediatePropagation?.();
       if (inputRef.current) { try { inputRef.current.blur(); } catch (err) { /* ignore */ } }
-      setFocus('content-1-0');
+      const typeIdx = Math.max(0, SEARCH_CATEGORIES.findIndex(({type}) => type === activeType.current));
+      setFocus(mode === 'results' ? `content-1-${typeIdx}` : 'content-1-0');
     }
-  }, [doSearch, composing]);
+  }, [doSearch, composing, mode]);
 
   const clearHistory = useCallback(() => {
     storage.clearSearchHistory();
     setHistory([]);
     setFocus('content-0-0');
   }, []);
+
+  if (creator) return <CreatorVideos creator={creator} onClose={closeCreator} onPlayVideo={onPlayVideo} />;
 
   const kw = keyword.trim();
   const historyItems = history.map(h => ({ key: h, icon: 'history', label: h, onPress: () => doSearch(h) }));
@@ -269,31 +286,63 @@ export default function SearchPage({ onPlayVideo }) {
           className="search-input"
           data-focus-id="content-0-0"
           value={keyword}
-          placeholder={t('搜索视频、UP 主')}
-          aria-label={t('搜索视频、UP 主')}
+          placeholder={t('搜索视频、番剧、影视、直播或 UP 主')}
+          aria-label={t('搜索视频、番剧、影视、直播或 UP 主')}
           onChange={onInputChange}
           onCompositionStart={() => setComposing(true)}
           onCompositionEnd={() => setComposing(false)}
           onKeyDown={onInputKeyDown}
           onFocus={() => { requestRef.current++; setLoading(false); setMode('browse'); setFocus('content-0-0'); }}
         />
-        <button type="button" {...submit.props} className="tv-action search-submit">{t('搜索')}</button>
+        <FocusButton id="content-0-1" col={1} className="search-submit" onSelect={() => doSearch()}
+          onNavigate={direction => direction === 'down' && mode === 'results' ? `content-1-${activeTypeIndex}` : undefined}>{t('搜索')}</FocusButton>
       </div>
-      <p className="search-help">{t('按确认输入，支持系统键盘与语音输入')}</p>
+      {mode === 'browse' && <p className="search-help">{t('按确认输入，支持系统键盘与语音输入')}</p>}
 
-      {mode === 'results' && <div className="search-sorts" role="group" aria-label={t('搜索结果')}>
-        {sortOptions.map(([value], index) => <SortButton key={value} index={index} selected={order === value}
+      {mode === 'results' && <div className="search-types" role="group" aria-label={t('搜索类型')}>
+        {SEARCH_CATEGORIES.map(({type: value, label}, index) => <FilterButton
+          key={value}
+          id={`content-1-${index}`}
+          row={1}
+          col={index}
+          selected={searchType === value}
+          className="search-type"
+          label={t(label)}
+          onNavigate={direction => {
+            if (direction === 'up') return 'content-0-0';
+            if (direction === 'down' && sortOptions.length) return filterFocus;
+          }}
+          onSelect={() => {
+            if (activeType.current === value) return;
+            activeType.current = value;
+            setSearchType(value);
+            const saved = orders[value] ?? searchCategory(value).sorts?.[0]?.[0] ?? '';
+            doSearch(lastSearchedRef.current, true, saved, value);
+          }} />)}
+      </div>}
+      {mode === 'results' && sortOptions.length > 0 && <div className="search-sorts" role="group" aria-label={t('搜索排序')}>
+        {sortOptions.map(([value, label], index) => <FilterButton
+          key={value}
+          id={`content-2-${index}`}
+          row={2}
+          col={index}
+          selected={order === value}
+          className="search-sort"
+          label={t(label)}
+          onNavigate={direction => (direction === 'up' ? `content-1-${activeTypeIndex}` : undefined)}
           onSelect={() => {
             if (activeOrder.current === value) return;
             activeOrder.current = value;
-            setOrder(value);
-            doSearch(keyword, true, value);
+            setOrders(previous => ({ ...previous, [searchType]: value }));
+            doSearch(lastSearchedRef.current || keywordRef.current, true, value, activeType.current);
           }} />)}
       </div>}
       {loading ? (
         <GridSkeleton cols={RESULT_COLS} />
       ) : mode === 'results' ? (
-        error ? <PageState row={2} title={t('搜索暂时不可用')} description={t('请检查网络连接后重试')} action={t('重试')} onAction={() => doSearch(lastSearchedRef.current)} /> : results.length > 0 ? (
+        error ? <PageState row={resultsStartRow} title={t('搜索暂时不可用')}
+          description={error === 'restricted' ? t('当前搜索请求受限，请稍后重试') : t('请检查网络连接后重试')}
+          action={t('重试')} onNavigate={toFilter} onAction={() => doSearch(lastSearchedRef.current)} /> : results.length > 0 ? (
           <div style={{ marginTop: 18 }}>
             <div className={`search-results-grid cols-${RESULT_COLS}`} style={{
               display: 'grid',
@@ -301,29 +350,37 @@ export default function SearchPage({ onPlayVideo }) {
               gap: '18px 16px',
               paddingBottom: 40,
             }}>
-              {results.map((v, i) => (
-                <VideoCard
-                  cols={RESULT_COLS}
-                  key={v.bvid || i}
-                  video={v}
-                  focusId={`content-${2 + Math.floor(i / RESULT_COLS)}-${i % RESULT_COLS}`}
-                  row={2 + Math.floor(i / RESULT_COLS)}
-                  col={i % RESULT_COLS}
-                  group="content"
-                  onNavigate={moreStatus === '重试' && Math.floor(i / RESULT_COLS) === Math.floor((results.length - 1) / RESULT_COLS) ? direction => {
-                    if (direction !== 'down') return;
-                    const origin = getCurrentFocusId();
-                    loadMore();
-                    return origin;
-                  } : undefined}
-                  onSelect={onPlayVideo}
-                />
-              ))}
+              {results.map((v, i) => {
+                const gridRow = Math.floor(i / RESULT_COLS);
+                const isFirstRow = gridRow === 0;
+                const isLastRow = gridRow === Math.floor((results.length - 1) / RESULT_COLS);
+                const needsNav = isFirstRow || (moreStatus === '重试' && isLastRow);
+                return (
+                  <Card
+                    cols={RESULT_COLS}
+                    key={v.searchKey}
+                    video={v}
+                    focusId={`content-${resultsStartRow + gridRow}-${i % RESULT_COLS}`}
+                    row={resultsStartRow + gridRow}
+                    col={i % RESULT_COLS}
+                    group="content"
+                    onNavigate={needsNav ? direction => {
+                      if (direction === 'up' && isFirstRow) return filterFocus;
+                      if (direction === 'down' && moreStatus === '重试' && isLastRow) {
+                        const origin = getCurrentFocusId();
+                        loadMore();
+                        return origin;
+                      }
+                    } : undefined}
+                    onSelect={selectResult}
+                  />
+                );
+              })}
             </div>
             {moreStatus === '重试' ? <button className="tv-action" onClick={loadMore}>{t('重试')}</button> : moreStatus && <span role="status">{t(moreStatus)}</span>}
           </div>
         ) : (
-          <div className="empty-state">{t('未找到相关视频')}</div>
+          <div className="empty-state">{t(category.empty)}</div>
         )
       ) : (
         <div className="search-discovery">

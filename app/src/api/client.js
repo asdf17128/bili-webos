@@ -6,6 +6,7 @@ import { normalizePgcPlayurl } from './pgcPlayurl';
 // On webOS TV: uses Luna JS Service (no external proxy needed)
 // Fallback: uses HTTP proxy on Mac
 import { storage } from '../utils/storage';
+import { searchParams, parseSearchPage } from './searchCategories.js';
 import { getWbiKeys, signWbi } from './wbi';
 import { logErr } from '../utils/errlog';
 import { mapLibraryPage } from '../utils/library';
@@ -908,11 +909,17 @@ export async function getLivePlayback(roomId, qn, preferredFormat, avoidedHosts)
 
 // ============ Search ============
 
-export async function searchVideo(keyword, page, pageSize, order = '') {
-  return wbiFetch('/x/web-interface/search/type', {
-    search_type: 'video', keyword: keyword, page: page || 1, page_size: pageSize || 20,
-    order, duration: 0, tids: 0,
-  });
+function searchByType(query) {
+  return wbiFetch('/x/web-interface/search/type', searchParams(query));
+}
+
+// Keep the raw-response entry point used by existing callers.
+export function searchVideo(keyword, page, pageSize, order = '', type = 'video') {
+  return searchByType({ keyword, page: page || 1, pageSize: pageSize || undefined, order, type });
+}
+
+export async function fetchSearchPage(query, previous) {
+  return parseSearchPage(await searchByType(query), query, previous);
 }
 
 // Keyword autocomplete (s.search.bilibili.com/main/suggest). Returns an array of

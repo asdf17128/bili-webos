@@ -4,6 +4,7 @@ import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, lazy,
 import { initKeyboardNav, setFocus, onFocusChange, getCurrentFocusId, focusFirstContent, setLastSidebarFocus, isPointerFocus, isHoverDriven, setContentContext, cancelContentFocus, resetContentMemory } from './hooks/useFocus';
 import { castAck, castSubscribe, castGetStatus, getNavInfo, pingVersionAsset, logout } from './api/client';
 import { thumbUrl } from './utils/thumb';
+import { pgcIdentity } from './utils/pgcIdentity';
 import { normalizePlay, playAt } from './player/playIntent';
 import { createPlaybackNavigation, recordAdjacentTransition } from './player/adjacentVideo';
 import { storage } from './utils/storage';
@@ -68,22 +69,6 @@ function sidebarIdForPage(key) {
   let i = NAV_ITEMS.findIndex(n => n.key === key);
   if (i < 0) i = NAV_ITEMS.findIndex(n => n.key === 'recommend');
   return `sidebar-${i}-0`;
-}
-
-// Detect a bangumi (PGC) item across the shapes it arrives in: watch history
-// (business:'pgc', badge:'番剧'), the recommend feed (goto:'bangumi', a /ep|/ss
-// uri), or an already-normalized item. Returns {epid, seasonId, cid} or null.
-function detectBangumi(v) {
-  if (!v) return null;
-  if (v.isBangumi) return { epid: v.epid, seasonId: v.seasonId, cid: v.cid };
-  const uri = v.uri || v.url || v.redirect_url || '';
-  const epFromUri = (uri.match(/ep(\d+)/) || [])[1];
-  const ssFromUri = (uri.match(/ss(\d+)/) || [])[1];
-  const epid = v.epid || v.ep_id || epFromUri;
-  const seasonId = v.seasonId || v.season_id || ssFromUri || (v.business === 'pgc' ? v.oid : null);
-  const isPgc = v.business === 'pgc' || v.badge === '番剧' || v.goto === 'bangumi' || !!epid || !!ssFromUri;
-  if (isPgc && (epid || seasonId)) return { epid: epid || null, seasonId: seasonId || null, cid: v.cid || null };
-  return null;
 }
 
 function Sidebar({ activePage, onPreview, onSelect, user }) {
@@ -156,6 +141,7 @@ function Sidebar({ activePage, onPreview, onSelect, user }) {
 }
 
 export default function App() {
+  const searchBack = useRef(null);
   const [page, setPage] = useState('recommend');
   const [user, setUser] = useState(null);
   const [loggedIn, setLoggedIn] = useState(false);
@@ -313,6 +299,8 @@ export default function App() {
         setLiveRoom(null);
       } else if (showLogin) {
         setShowLogin(false);
+      } else if (page === 'search' && searchBack.current) {
+        searchBack.current();
       } else if (getCurrentFocusId()?.startsWith('content-')) {
         // First Back from inside a page returns to the sidebar, landing on THIS
         // page's own button (not sidebar[0], which is now 搜索).
@@ -382,15 +370,16 @@ export default function App() {
       setLiveRoom(video);
       return;
     }
-    const bg = detectBangumi(video);
+    const bg = pgcIdentity(video);
     if (bg) {
       setLiveRoom(null);
       setPlayerVideo({
         ...video, isBangumi: true,
-        epid: bg.epid, seasonId: bg.seasonId, cid: video.cid || bg.cid,
+        ...bg,
       });
       return;
     }
+    if (video?.isBangumi) { showToastMsg(t('无法播放此视频')); return; }
     if (!video?.bvid) {
       // Order-play: a 失效 favorites item has no bvid — skip forward to the next
       // playable item in the playlist instead of just toasting (#11).
@@ -534,7 +523,7 @@ export default function App() {
               mode={PARTITION_KEYS[page] != null ? 'partition' : page} rid={PARTITION_KEYS[page]}
               title={NAV_ITEMS.find(n => n.key === page)?.label()} />
           ) : null}
-          {page === 'search' && <SearchPage onPlayVideo={handlePlayVideo} />}
+          {page === 'search' && <SearchPage onPlayVideo={handlePlayVideo} backRef={searchBack} />}
           {page === 'favorites' && (loggedIn ? <FavoritesPage userMid={user?.mid} onPlayVideo={handlePlayVideo} /> :
             <PageState title={t('收藏的好内容，在电视上看')} description={t('扫码登录，同步你的关注与收藏')} action={t('扫码登录')} onAction={() => setShowLogin(true)} />)}
           {page === 'settings' && <SettingsPage user={user} onPlayVideo={handlePlayVideo} onRequestLogin={() => setShowLogin(true)} />}

@@ -130,9 +130,15 @@ button, input { font-family: inherit; }
 .search-bar { position: relative; max-width: none; margin: 0; }
 .search-bar > .tv-icon { position: absolute; top: 26px; left: 28px; color: var(--tv-secondary); pointer-events: none; }
 .search-input { width: 100%; height: 84px; max-width: none; border: 3px solid var(--tv-line); background: #222329; border-radius: 14px; color: var(--tv-text); padding: 18px 28px 18px 80px; font-size: calc(26px * var(--ui-scale)); }
-.search-sorts { display: flex; margin-bottom: 14px; }
-.search-sort { margin-right: 12px; }
-.search-sort[aria-pressed="true"] { border-color: var(--tv-accent); }
+.search-types, .search-sorts { display: flex; margin-bottom: 12px; }
+.search-types { margin-top: 20px; }
+.search-type, .search-sort { margin-right: 12px; }
+/* The shared focus handler centers cards. Keep the first row's filters and
+   heading in view without changing centering for the rest of the grid. */
+.search-container:not(.creator-videos) .search-results-grid.cols-2 > :nth-child(-n+2),
+.search-container:not(.creator-videos) .search-results-grid.cols-3 > :nth-child(-n+3),
+.search-container:not(.creator-videos) .search-results-grid.cols-4 > :nth-child(-n+4) { scroll-margin-top: 300px; }
+.search-type[aria-pressed="true"], .search-sort[aria-pressed="true"] { border-color: var(--tv-accent); }
 .search-submit { flex: none; }
 .search-input::placeholder { color: var(--tv-secondary); }
 .search-input.focused, .search-input:focus { border-color: var(--tv-focus); background: #292b32; }

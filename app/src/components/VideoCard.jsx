@@ -208,7 +208,7 @@ export default React.memo(function VideoCard({
       thumb={thumb}
       focused={isFocused}
       followed={followed}
-      badgeText={video.isLive ? t('直播') : null}
+      badgeText={video.isLive ? t('直播') : (video.cardBadge || null)}
       eager={eager}
       holderRef={holderRef}
       imgRef={imgRef}

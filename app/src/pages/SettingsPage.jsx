@@ -1,4 +1,5 @@
 import MembershipBadge from '../components/MembershipBadge';
+import { pgcIdentity } from '../utils/pgcIdentity';
 import React, { useState } from 'react';
 import { storage } from '../utils/storage';
 import { getHistory, getLiveRoomInfo, mediaProxyBase, getToView } from '../api/client';
@@ -146,7 +147,7 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
           pubdate: ts, // card time = when it was watched
         };
       }
-      const isBangumi = h.business === 'pgc' || item.badge === '番剧';
+      const episode = pgcIdentity(item);
       // Backfill the local progress map from server history so videos watched
       // BEFORE the map existed (or on other devices) also get resume bars.
       // progress -1 = watched to the end. Local entries stay authoritative.
@@ -159,7 +160,7 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
         title: item.title, pic: item.cover, duration: item.duration,
         progress: item.progress, owner: { name: item.author_name },
         pubdate: ts, // card time = when it was watched
-        ...(isBangumi ? { isBangumi: true, epid: h.epid, seasonId: h.oid, badge: '番剧' } : {}),
+        ...(episode ? { isBangumi: true, ...episode, badge: '番剧' } : {}),
       };
     };
 

@@ -70,6 +70,24 @@ export function playbackCdnUrls(rep, route) {
   return demoteBanned(urls);
 }
 
+function proxyCdnUrl(url, proxyBase) {
+  try {
+    const parsed = new URL(url);
+    return proxyBase + '/proxy/' + parsed.host + parsed.pathname + parsed.search;
+  } catch { return null; }
+}
+
+// Audio and video often share a host but have different fallback lists.
+// Only a backup for the failed track can make another player.load useful.
+export function canRotateMedia(denied, tracks, route, proxyBase, deniedHosts) {
+  const lists = tracks.map(track => playbackCdnUrls(track, route));
+  const failed = lists.find(urls => urls.some(url => proxyCdnUrl(url, proxyBase) === denied.uri));
+  // Auto routing can insert a measured mirror after the MPD was built.
+  const candidates = failed ? [failed] : lists.filter(urls => urls.some(url => canMirror(url) &&
+    proxyCdnUrl(withHost(url, denied.host), proxyBase) === denied.uri));
+  return candidates.some(urls => urls.some(url => !deniedHosts.has(cdnHostOf(url)) && !isBanned(cdnHostOf(url))));
+}
+
 // Shaka immediately stops on a segment 401/403. If a fresh playurl still
 // supplies that exact rejected URL, use another native URL for the same track.
 export function nativeRetryOrder(error, representations, proxyBase) {
@@ -77,12 +95,7 @@ export function nativeRetryOrder(error, representations, proxyBase) {
   const [uri, status, , , type] = error.data || [];
   if (type !== 1 || (status !== 401 && status !== 403)) return null;
   for (const rep of representations.filter(Boolean)) {
-    const urls = nativeCdnUrls(rep).map(url => {
-      try {
-        const parsed = new URL(url);
-        return proxyBase + '/proxy/' + parsed.host + parsed.pathname + parsed.search;
-      } catch { return null; }
-    }).filter(Boolean);
+    const urls = nativeCdnUrls(rep).map(url => proxyCdnUrl(url, proxyBase)).filter(Boolean);
     if (urls.includes(uri) && urls.some(url => url !== uri)) {
       return { rejected: uri, alternatives: urls.filter(url => url !== uri) };
     }

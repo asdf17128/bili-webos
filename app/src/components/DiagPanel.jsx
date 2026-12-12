@@ -5,11 +5,12 @@ import { diagnosticUrls, probeRange } from '../player/cdnProbe';
 import { getPlaybackReport } from '../player/playbackHealth';
 import { controlTiming } from '../player/controlTiming';
 import { getErrors } from '../utils/errlog';
+import { getLoginTrace } from '../utils/loginTrace';
 import { storage } from '../utils/storage';
 import { BUILD_VERSION } from '../version';
 import { t } from '../i18n';
 import { useFocusable } from '../hooks/useFocus';
-import { describePlayResponse, diagnosticError, diagnosticDetail, diagnosticReportText, diagnosticIssueUrl, buildDiagnosticReport } from '../utils/diagnosticReport';
+import { describePlayResponse, diagnosticError, diagnosticDetail, buildDiagnosticFeedback, buildDiagnosticReport } from '../utils/diagnosticReport';
 
 // 网络诊断 (#10/#13): one screen that tells us WHY the app fails on a TV we
 // can't touch. Runs the full chain (Luna service → api → wbi/risk-control →
@@ -24,9 +25,8 @@ const PROBE_BVID = 'BV1xx411c7mD';
 
 export default function DiagPanel() {
   const [rows, setRows] = useState([]);   // {name, status: 'run'|'ok'|'fail'|'skip'|'warn', detail}
-  const [reportText, setReportText] = useState('');
+  const [{ text: reportText, url: reportUrl }, setFeedback] = useState({ text: '', url: '' });
   const [exportVisible, setExportVisible] = useState(false);
-  const [reportUrl, setReportUrl] = useState('');
   const qrRef = useRef(null);
   useEffect(() => {
     if (exportVisible) qrRef.current?.scrollIntoView({ block: 'center' });
@@ -228,9 +228,10 @@ export default function DiagPanel() {
       const chrome = /Chrome\/(\d+)/.exec(navigator.userAgent);
       const report = { version: BUILD_VERSION, chromeMajor: chrome ? Number(chrome[1]) : null,
         nodeVersion: svc?.nodeVersion, platform: window.PalmServiceBridge ? 'tv' : 'browser',
-        route, controls: controlTiming.snapshot(), checks: results, startup: lastPlayback?.startup, qualitySwitch: lastPlayback?.qualitySwitch, service: svc,
+        route, controls: controlTiming.snapshot(), checks: results, service: svc, login: getLoginTrace(),
+        playback: lastPlayback, startup: lastPlayback?.startup, qualitySwitch: lastPlayback?.qualitySwitch,
         errors: [...(svc?.recentErrors || []).slice(-4), ...getErrors().slice(-4)] };
-      if (!dead) { setReportText(diagnosticReportText(report)); setReportUrl(diagnosticIssueUrl(report)); }
+      if (!dead) setFeedback(buildDiagnosticFeedback(report));
 
     })();
 

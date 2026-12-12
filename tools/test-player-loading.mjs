@@ -26,6 +26,15 @@ const stub = `class Player {
    const filtered=Array.from(reps,rep=>{const req={uris:Array.from(rep.querySelectorAll('BaseURL'),el=>el.textContent)};this.net.request(1,req);return req.uris[0]});
    (window.__probe.chosen||(window.__probe.chosen=[])).push(filtered);
    const uri=filtered[1];
+   const switching = window.__mode.startsWith('denied-segment-switch-');
+   const low = reps[0].getAttribute('id') === '16';
+   if (low && window.__mode==='denied-segment-switch-exit') await new Promise(resolve => window.__releaseSwitch=resolve);
+   const denied = low && (window.__mode==='denied-segment-switch-rollback'||window.__mode==='denied-segment-switch-unavailable');
+   const lost = window.__mode==='denied-segment-switch-unavailable' && window.__probe.loads > 2;
+   if (denied || lost || (switching && low && uri.includes('/primary-audio'))) {
+     const status = window.__mode==='denied-segment-switch-fresh' ? 401 : 403;
+     throw Object.assign(new Error('audio denied'),{code:1001,category:1,severity:2,data:[uri,status,'',{},1]});
+   }
    if(uri.includes('/primary-audio?sign=old')||(window.__mode==='denied-segment-host-persistent'&&uri.includes('/media.bilivideo.com/primary-audio'))||(window.__mode==='denied-segment-auto-mirror'&&uri.includes('upos-sz-mirrorcosov.bilivideo.com')))throw Object.assign(new Error('media denied'),{code:1001,category:1,severity:2,data:[uri,403,'',{},1]});
  }
  if(window.__mode==='network') throw Object.assign(new Error('network unavailable'),{code:1001,category:1});
@@ -67,6 +76,7 @@ async function run(name, mode, fn, scale) {
  const calls={playurl:0,info:0,meta:0,extras:0,events:[]};
  await page.route('**/*',async route=>{
   const u=new URL(route.request().url());
+  if(u.pathname==='/src/player/playbackHealth.js') healthModules.set(page, u.href);
   if(u.pathname.includes('shaka-player')) { if(mode==='startup-overlap')await new Promise(r=>setTimeout(r,650));calls.events.push({type:'shaka',at:Date.now()});return route.fulfill({contentType:'application/javascript',body:stub}); }
   if(u.origin===new URL(baseURL).origin) {
     if(mode==='layout-legacy' && /\.css$/.test(u.pathname)) {
@@ -88,10 +98,10 @@ async function run(name, mode, fn, scale) {
     if(mode==='quality-voucher' && calls.playurl>0) { calls.playurl++; return route.fulfill({json:{code:0,data:{v_voucher:'private'}}}); }
     if(mode==='risk-voucher') { calls.playurl++; return route.fulfill({json:{code:0,data:{v_voucher:'private'}}}); }
     calls.playurl++;(calls.requestedQualities||(calls.requestedQualities=[])).push(Number(u.searchParams.get('qn')));calls.events.push({type:'playurl',cid:u.searchParams.get('cid'),at:Date.now()});if(mode.startsWith('startup'))await new Promise(r=>setTimeout(r,500));
-    const qn=mode==='quality-restore'||mode.startsWith('native-speed')?Number(u.searchParams.get('qn')||80):mode==='resolution-8k'?127:mode==='codec-fallback'?120:mode.startsWith('dolby')?126:80;
+    const qn=mode.startsWith('denied-segment-switch-')||mode==='quality-restore'||mode.startsWith('native-speed')?Number(u.searchParams.get('qn')||80):mode==='resolution-8k'?127:mode==='codec-fallback'?120:mode.startsWith('dolby')?126:80;
     data={quality:qn,accept_quality:[qn,16],dash:{duration:100,video:[{id:qn,bandwidth:1000,baseUrl:'https://media.bilivideo.com/video',codecs:qn===126?'hvc1.2.4.L156.90':'avc1.640028',width:1920,height:1080,frameRate:mode==='dolby-120'?'120000/1001':mode==='dolby-unknown'?'':'60000/1001',SegmentBase:{Initialization:'0-51',indexRange:'52-70'}}],audio:[]}};
     if(mode.startsWith('denied-segment-')) {
-      const fresh=(mode==='denied-segment-renewed'||mode==='denied-segment-host-persistent')&&calls.playurl>1;
+      const fresh=mode==='denied-segment-switch-fresh'||(mode==='denied-segment-renewed'||mode==='denied-segment-host-persistent')&&calls.playurl>1;
       data.dash.audio=[{id:30280,codecs:'mp4a.40.2',bandwidth:1000,mimeType:'audio/mp4',
         baseUrl:mode==='denied-segment-auto-mirror'
           ?'https://upos-sz-mirrorali.bilivideo.com/upgcxcode/audio.m4s?sign=native'
@@ -158,7 +168,9 @@ async function run(name, mode, fn, scale) {
  catch(e){results.push({name,pass:false,error:e.message});console.log('FAIL',name,e.message.split('\n')[0]);await page.screenshot({path:`${output}/failure-${results.length}.png`});}
  finally{await context.close();}
 }
-const report=page=>page.evaluate(async()=>{const url=performance.getEntriesByType('resource').find(e=>new URL(e.name).pathname==='/src/player/playbackHealth.js').name;return (await import(url)).getPlaybackReport()});
+// Keep the exact Vite module URL even when the test clock replaces performance.
+const healthModules = new WeakMap();
+const report = page => page.evaluate(async url => (await import(url)).getPlaybackReport(), healthModules.get(page));
 const open=page=>page.evaluate(()=>window.__openVideo({bvid:'BVtest',resumeMode:'none'}));
 async function openSetting(page, id) {
  if (await page.locator('.ctrl-popup').count()) await page.keyboard.press('Escape');
@@ -492,10 +504,13 @@ for (const action of ['automatic', 'manual', 'exit', 'new-intent']) await run('o
  assert.equal(await page.evaluate(()=>window.__probe.positions[1]),47);
  assert.equal(calls.events.filter(x=>x.type==='playurl').pop().cid,'3');
  assert.ok(await page.evaluate(()=>window.__probe.destroyed)>=1);
+ assert.equal((await report(page)).stalls,1,'remount preserves the original stall');
+ assert.equal((await report(page)).retries,1,'remount counted once');
  if(action==='new-intent'){
   await page.evaluate(()=>window.__openVideo({bvid:'BVtest',cid:3,resumeMode:'at',progress:73}));
   await page.waitForFunction(()=>window.__probe.loads===3);
   assert.equal(await page.evaluate(()=>window.__probe.positions[2]),73);
+  assert.equal((await report(page)).stalls,0);assert.equal((await report(page)).retries,0);
  }
 });
 for (const kind of ['media', 'network']) await run('critical runtime error while paused: '+kind,'runtime-'+kind,async(page,calls)=>{
@@ -731,6 +746,57 @@ await run('denied media rotates to backup host when renewed URL stays denied on 
  assert.ok(third[1].endsWith('/backup.bilivideo.com/audio?sign=backup%2Fonly&part=1'));
  assert.equal(calls.playurl,2);assert.deepEqual(calls.requestedQualities,[80,80]);
 });
+// The decoder sees the first URL after the production request filter. Record
+// each attempt, including rollback, so a successful first frame isn't enough.
+for (const [scenario, paused] of [['reuse', false], ['fresh', true], ['rollback', false], ['rollback', true], ['unavailable', true], ['exit', false]]) {
+  await run('quality CDN recovery: ' + scenario + ' paused=' + paused, 'denied-segment-switch-' + scenario, async (page, calls) => {
+    await open(page);
+    await page.waitForFunction(() => window.__probe.chosen && document.querySelector('video')?.readyState >= 2 && !document.querySelector('.player-page .loading'));
+    const start = await page.evaluate(paused => {
+      const video = document.querySelector('video');
+      Object.defineProperty(video, 'paused', { configurable: true, get: () => paused });
+      Object.defineProperty(video, 'currentTime', { configurable: true, get: () => 37 });
+      window.__probe.plays = 0;
+      video.play = () => { window.__probe.plays++; return Promise.resolve(); };
+      return window.__probe.loads;
+    }, paused);
+    await page.keyboard.press('ArrowUp');
+    await openSetting(page, 'quality');
+    await page.locator('.quality-option').filter({ hasText: '360P' }).click();
+    if (scenario === 'exit') {
+      await page.waitForFunction(() => !!window.__releaseSwitch);
+      await leavePlayer(page);
+      await page.evaluate(() => window.__releaseSwitch());
+      await page.waitForTimeout(200);
+      assert.equal(await page.evaluate(() => window.__probe.loads), start + 1);
+      return;
+    }
+    await page.waitForFunction(n => window.__probe.loads > n && !document.querySelector('.player-page .loading'), start);
+    const { chosen, positions, plays } = await page.evaluate(() => window.__probe);
+    const trace = (await report(page)).qualitySwitch;
+    const audio = chosen.map(pair => pair[1].includes('/primary-audio') ? 'primary' : 'backup');
+    assert.ok(positions.slice(start).every(p => p === 37), 'same position on every load');
+    assert.equal(calls.playurl, start + 1, 'no redundant playurl during retry or restore');
+    assert.equal(await page.locator('.player-error').count(), Number(scenario === 'unavailable'), audio.join(' -> '));
+    assert.equal(plays, paused ? 0 : 1, 'resume only after the last successful load');
+    if (scenario === 'reuse') {
+      assert.deepEqual(audio, ['primary', 'backup', 'backup']);
+      assert.equal(trace.served, 16);
+    } else if (scenario === 'fresh') {
+      assert.deepEqual(audio, ['primary', 'primary', 'backup']);
+      assert.equal(trace.served, 16);
+    } else {
+      assert.equal(trace.state, 'failed');
+      assert.equal(trace.http, 403);
+      assert.equal(trace.request, 'media');
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage.bili_settings).quality), 80);
+      assert.equal(await page.getByText('画质切换失败，已保留原画质', { exact: true }).count(), Number(scenario === 'rollback'));
+      assert.ok(chosen.length <= start + 4, 'at most two audio URLs for each stream');
+      if (scenario === 'rollback') assert.equal(audio.at(-1), 'backup');
+    }
+  });
+}
+
 await run('denied cached auto mirror demotes immediately without extra playurl','denied-segment-auto-mirror',async(page,calls)=>{
  await open(page);
  await page.waitForFunction(()=>window.__probe.chosen?.length===2 && document.querySelector('video')?.readyState>=2);

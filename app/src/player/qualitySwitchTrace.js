@@ -27,7 +27,10 @@ export function createQualitySwitchTrace(publish, { kind, requested, now = Date.
     fail(error) {
       row.state = 'failed';
       if (!row.reason) {
-        const failure = diagnosticError(error); row.reason = failure.reason;
+        const failure = diagnosticError(error);
+        row.reason = failure.reason;
+        row.http = failure.http;
+        row.request = failure.request;
         if (row.code == null) row.code = failure.code;
       }
       row.mediaCode = Number.isInteger(error?.code) ? error.code : undefined;

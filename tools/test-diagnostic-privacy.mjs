@@ -13,7 +13,7 @@ await mkdir(output,{recursive:true});
 const browser = await chromium.launch();
 const results = [];
 const secret = 'PRIVATE_USER_93 SESSDATA=cookie-secret token=signed-secret 192.168.7.18 2001:db8::12 BV1privateTitle';
-const modes = (process.env.DIAG_FILTER || 'risk351,risk352,voucher,empty,offline,healthy,english,spanish,mixed,wbi-risk-legacy-ok,wbi-ok-legacy-risk').split(',');
+const modes = (process.env.DIAG_FILTER || 'risk351,risk352,voucher,empty,offline,healthy,login,english,spanish,mixed,wbi-risk-legacy-ok,wbi-ok-legacy-risk').split(',');
 for (const mode of modes) {
   const context = await browser.newContext({viewport:{width:1920,height:1080},serviceWorkers:'block'});
   await context.routeWebSocket('**/*',socket=>socket.close());
@@ -35,6 +35,9 @@ for (const mode of modes) {
       return route.fulfill({status:206,body:Buffer.alloc(end-start+1),headers:{'content-range':`bytes ${start}-${end}/16000000`,'access-control-allow-origin':'*','access-control-expose-headers':'Content-Range'}});
     }
     let code=0,data={};
+    if (mode === 'login' && u.pathname.endsWith('/qrcode/generate')) {
+      return route.fulfill({json:{code:-352, message:secret, data:{qrcode_key:secret}}});
+    }
     if (u.pathname.endsWith('/nav')) data={uname:secret,mid:123456789,isLogin:true,wbi_img:{img_url:'https://a/abcdefghijklmnopqrstuvwxyz123456.png',sub_url:'https://a/abcdefghijklmnopqrstuvwxyz123456.png'}};
     if (u.pathname.endsWith('/view')) data={cid:2,title:secret,bvid:'BV1privateTitle'};
     if (mode==='mixed' && u.pathname.endsWith('/rcmd')) data={item:[{goto:'av',bvid:'BV1synthetic',cid:3,duration:600}]};
@@ -51,13 +54,29 @@ for (const mode of modes) {
   });
   try {
     await page.goto(base); await page.waitForFunction(()=>!!window.__openVideo);
+    if (mode === 'login') {
+      await page.locator('.sidebar-item').filter({hasText:'关注'}).click();
+      await page.locator('.login-page').getByText('重试', {exact:true}).waitFor();
+      await page.keyboard.press('Backspace');
+      await page.locator('.login-page').waitFor({state:'detached'});
+    }
     // Inject an existing local error buffer and startup trace with deliberately
     // sensitive fields: the UI/report boundary, not a regex scrubber, must drop them.
-    await page.evaluate(async secret=>{
-      const errors=await import('/src/utils/errlog.js'); errors.logErr('api:'+secret,'HTTP 403 '+secret);
-      const health=await import('/src/player/playbackHealth.js');
+    await page.evaluate(async ({ secret, mode })=>{
+      // Match the application's module instances, including Vite's ?t= suffix.
+      const loaded = path => performance.getEntriesByType('resource').find(e => new URL(e.name).pathname === path).name;
+      const errors = await import(loaded('/src/utils/errlog.js'));
+      errors.logErr('api:' + secret, 'HTTP 403 ' + secret);
+      const health = await import(loaded('/src/player/playbackHealth.js'));
       health.startPlaybackReport('auto')({host:'192.168.7.18',title:secret,quality:80,startup:{state:'failed',elapsedMs:170,retries:1,stages:{url:{ms:80,count:2,errors:1,code:-351,hasStream:false,voucher:false,detail:secret},load:{ms:112,count:2,errors:2,code:1001,reason:'http',http:403,request:'media',url:secret}},points:{},hosts:{request:secret}}});
-    },secret);
+      if (mode === 'login') {
+        const { createQualitySwitchTrace } = await import('/src/player/qualitySwitchTrace.js');
+        const trace = createQualitySwitchTrace(qualitySwitch => health.updatePlaybackReport({ qualitySwitch }), { kind: 'wbi', requested: 16 });
+        trace.stage('load');
+        trace.fail({ code: 1001, category: 1, data: [secret, 401, secret, { Cookie: secret }, 1] });
+        health.updatePlaybackReport({ stalls: 2, retries: 1, buffer: 0.3 });
+      }
+    },{ secret, mode });
     await page.locator('[data-focus-id="sidebar-13-0"]').click();
     await page.locator('[data-focus-id="content-9-0"]').click();
     const preview=page.locator('.diagnostic-preview'); await preview.waitFor();
@@ -65,6 +84,13 @@ for (const mode of modes) {
     const text=await preview.innerText();
     assert.match(text,/stage url code=-351 hasStream=no voucher=no ms=80 attempts=2 errors=1/);
     assert.match(text,/stage load code=1001 reason=http http=403 request=media/);
+    if (mode === 'login') {
+      assert.match(text, /login-failure: stage=generate reason=api_error code=-352 ms=\d+/);
+      assert.match(text, /quality-switch: state=failed kind=wbi stage=load .*http=401 request=media/);
+      assert.match(text, /playback: stalls=2 retries=1 bufferSec=0\.3/);
+    } else {
+      assert.doesNotMatch(text, /login-failure:|playback:/);
+    }
     assert.doesNotMatch(await page.locator('.diagnostic-panel').innerText(),/PRIVATE_USER|SESSDATA|cookie-secret|signed-secret|192\.168|2001:db8|BV1privateTitle/);
     const plays=requests.filter(r=>r.path.endsWith('/playurl'));
     if(mode==='wbi-risk-legacy-ok') {
@@ -146,13 +172,19 @@ if (!process.env.DIAG_FILTER) {
   try {
     const fields={code:'ECONNREFUSED',reason:'verification_required',hasStream:false,voucher:true,ms:3600000,retries:9999,attempts:9999,errors:9999};
     const input={version:'999.999.99999 abcdefghijklmnopqrstuvwx.9999',chromeMajor:999,nodeVersion:'999.999.99999',platform:'browser',route:'cosov',
-      qualitySwitch:{state:'failed',kind:'pgc',stage:'load',requested:126,selected:126,profile:5,fps:60,mediaCode:3016,category:3,...fields},
+      login:{stage:'generate',reason:'invalid_response',code:-100000,ms:3600000},
+      playback:{stalls:9999,retries:9999,buffer:3599.9},
+      qualitySwitch:{state:'failed',kind:'pgc',stage:'load',requested:126,selected:126,profile:5,fps:60,mediaCode:1001,category:1,...fields,reason:'http',http:403,request:'media'},
       service:{cookieKeys:['buvid3','buvid4','_uuid','buvid_fp','b_nut']},
       checks:DIAGNOSTIC_STAGES.map(stage=>({stage,status:'fail',...fields})),
-      startup:{state:'cancelled',elapsedMs:3600000,retries:9999,stages:Object.fromEntries(['engine','attach','view','resume','url','probe','load'].map(stage=>[stage,{...fields,count:9999}]))},
+      startup:{state:'failed',elapsedMs:3600000,retries:9999,stages:Object.fromEntries(['engine','attach','view','resume','url','probe','load'].map(stage=>[stage,{...fields,count:9999}]))},
       errors:[{code:'ECONNREFUSED',d:'network'},{code:'ETIMEDOUT',d:'timeout'},{code:403,d:'HTTP 403'},{code:-100000,d:'unknown'}]};
     const body=diagnosticReportText(input), url=diagnosticIssueUrl(input);
     assert.ok(body.length<=1800); assert.match(body,/truncated=1/);
+    assert.match(body,/login-failure: stage=generate reason=invalid_response/);
+    assert.match(body,/playback: stalls=9999 retries=9999 bufferSec=3599\.9/);
+    assert.match(body,/quality-switch: .*http=403 request=media/);
+    assert.match(body,/stage load code=ECONNREFUSED/);
     assert.match(body,/^[\x20-\x7e\n]*$/);
     const qr=qrcode(0,'L'); qr.addData(url); qr.make();
     await page.setContent(qr.createSvgTag({cellSize:3,margin:12}));

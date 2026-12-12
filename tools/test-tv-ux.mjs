@@ -418,6 +418,103 @@ await test('search network failures have their own retry state', async ({ page }
   assert.equal(await focused(page), 'content-2-0');
   assert.equal(await page.getByText('未找到相关视频').count(), 0);
 });
+const loginTrace = page => page.evaluate(async () => {
+  const entry = performance.getEntriesByType('resource').find(e => new URL(e.name).pathname === '/src/utils/loginTrace.js');
+  return (await import(entry.name)).getLoginTrace();
+});
+
+async function enterLogin(page, poll, url = n => 'https://example.invalid/test-qr-' + n) {
+  const requests = { generated: 0, keys: [] };
+  await page.route('**/qrcode/generate**', route => {
+    const n = ++requests.generated;
+    return route.fulfill({ json: { code: 0, data: { url: url(n), qrcode_key: 'test-' + n } } });
+  });
+  await page.route('**/qrcode/poll**', route => {
+    requests.keys.push(new URL(route.request().url()).searchParams.get('qrcode_key'));
+    return poll(route, requests.keys.length);
+  });
+  await ready(page);
+  await page.locator('.sidebar-item').filter({ hasText: '关注' }).click();
+  return requests;
+}
+const retryLogin = page => page.locator('.login-page button.focused').filter({ hasText: '重试' });
+
+for (const mode of ['outer-error', 'missing-after-scan', 'unknown']) {
+  await test('QR poll failure offers a remote retry: ' + mode, async ({ page }) => {
+    const requests = await enterLogin(page, (route, n) => {
+      const json = mode === 'outer-error' ? { code: -1, data: { code: 0 } }
+        : mode === 'unknown' ? { code: 0, data: { code: 9999 } }
+        : { code: 0, data: n === 1 ? { code: 86090 } : {} };
+      return route.fulfill({ json });
+    });
+    await page.locator('.login-page canvas').waitFor();
+    if (mode === 'missing-after-scan') await page.locator('.login-tip').filter({ hasText: '已扫描' }).waitFor();
+    await retryLogin(page).waitFor({ timeout: 9000 });
+    assert.equal(requests.keys.length, mode === 'missing-after-scan' ? 3 : 2);
+    const trace = await loginTrace(page);
+    assert.equal(trace.stage, mode === 'missing-after-scan' ? 'scanned' : 'poll');
+    assert.equal(trace.reason, mode === 'missing-after-scan' ? 'invalid_response' : 'api_error');
+    assert.equal(trace.code, mode === 'missing-after-scan' ? undefined : mode === 'unknown' ? 9999 : -1);
+    assert.ok(trace.ms > 0);
+    await page.keyboard.press('Enter');
+    await page.locator('.login-page canvas').waitFor();
+    assert.equal(requests.generated, 2);
+    assert.equal(await loginTrace(page), null);
+  });
+}
+
+await test('login render failure never starts a poll', async ({ page }) => {
+  const requests = await enterLogin(page, route => route.abort(), () => 'https://example.invalid/' + 'x'.repeat(4000));
+  await retryLogin(page).waitFor();
+  assert.equal((await loginTrace(page)).stage, 'render');
+  await page.waitForTimeout(2200);
+  assert.deepEqual(requests.keys, []);
+});
+
+await test('login expiry replaces old QR and only a confirmed account can finish sign-in', async ({ page }) => {
+  const requests = await enterLogin(page, (route, n) => {
+    const code = [86038, 86101, 86090, 0][n - 1];
+    return route.fulfill({ json: { code: 0, data: { code, refresh_token: 'fixture' } } });
+  });
+  const qr = page.locator('.login-page canvas');
+  await page.locator('.login-tip').filter({ hasText: '已过期' }).waitFor();
+  await qr.waitFor();
+  assert.equal(decodeQr(PNG.sync.read(await qr.screenshot()))?.data, 'https://example.invalid/test-qr-2');
+  await page.locator('.login-tip').filter({ hasText: '已扫描' }).waitFor();
+  await page.route('**/nav', route => route.fulfill({ json: { code: 0, data: { isLogin: true, mid: 3, uname: 'Test member' } } }));
+  await page.locator('.sidebar-user-label').filter({ hasText: 'Test member' }).waitFor({ state: 'attached' });
+  assert.equal(await page.locator('.login-page').count(), 0);
+  assert.deepEqual(requests.keys, ['test-1', 'test-2', 'test-2', 'test-2']);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.bili_auth).refresh_token), 'fixture');
+  assert.equal(await loginTrace(page), null);
+});
+
+await test('login confirmation still reporting guest offers retry without a success toast', async ({ page }) => {
+  await enterLogin(page, route => route.fulfill({ json: { code: 0, data: { code: 0, refresh_token: 'fixture' } } }));
+  await retryLogin(page).waitFor();
+  assert.equal((await loginTrace(page)).stage, 'confirm');
+  assert.equal(await page.locator('.toast,.sidebar-user-label').count(), 0);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.bili_auth || '{}').refresh_token), undefined);
+});
+
+await test('login Back ignores a late poll response and stops subsequent polls', async ({ page }) => {
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  const requests = await enterLogin(page, async route => {
+    await blocked;
+    await route.fulfill({ json: { code: 0, data: { code: 86101 } } });
+  });
+  await page.waitForRequest('**/qrcode/poll**');
+  await page.keyboard.press('Escape');
+  await page.locator('.login-page').waitFor({ state: 'detached' });
+  const done = page.waitForResponse('**/qrcode/poll**');
+  release();
+  await done;
+  await page.waitForTimeout(2200);
+  assert.deepEqual(requests.keys, ['test-1']);
+  assert.equal(await loginTrace(page), null);
+});
+
 await test('login isolates navigation and provides retry / cancel', async ({ page, calls }) => {
   await ready(page); await page.locator('.sidebar-item').filter({ hasText: '关注' }).click();
   await page.locator('.login-page').waitFor(); await page.getByText('登录失败，请重试', { exact: true }).waitFor();

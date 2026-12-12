@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStartupTrace, startupReportLines } from './startupTrace.js';
-import { startPlaybackReport, getPlaybackReport } from './playbackHealth.js';
+import { startPlaybackReport, getPlaybackReport, countPlaybackEvent } from './playbackHealth.js';
 
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 function fixture() {
@@ -92,4 +92,23 @@ test('first hosts, append completion and buffer snapshots remain stable across l
   assert.equal(snapshot.media.vappend.ready,1);assert.equal(snapshot.points.aappend,undefined);
   assert.ok(!JSON.stringify(f.read()).includes('secret'));
   f.trace.dispose();const saved=f.read();f.trace.append('audio',media);assert.deepEqual(f.read(),saved);
+});
+
+test('a retry carries only disruption counters and the last buffer measurement into a new report', () => {
+  const first = startPlaybackReport('auto');
+  first({ host: 'prior', startup: { state: 'failed' } });
+  const media = { currentTime: 8, buffered: { length: 1, start: () => 0, end: () => 8.56 } };
+  countPlaybackEvent('stalls', media);
+  countPlaybackEvent('retries', media);
+  startPlaybackReport('ali', true);
+  first({ stalls: 99 });
+  const retried = getPlaybackReport();
+  assert.equal(retried.stalls, 1);
+  assert.equal(retried.retries, 2);
+  assert.equal(retried.buffer, 0.6);
+  assert.equal(retried.host, '');
+  assert.equal(retried.startup, undefined);
+  startPlaybackReport('ali');
+  assert.equal(getPlaybackReport().retries, 0);
+  assert.equal(getPlaybackReport().stalls, 0);
 });

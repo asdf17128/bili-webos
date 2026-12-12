@@ -20,8 +20,12 @@ export function createStallMonitor() {
 
 // In-memory, URL/token-free evidence for the next diagnostic report.
 let lastPlayback = null;
-export function startPlaybackReport(route) {
-  lastPlayback = { route: route || 'auto', host: '', stalls: 0, retries: 0, buffer: 0, at: Date.now() };
+export function startPlaybackReport(route, isRetry = false) {
+  // Only a retry remount belongs to the same play intent. Keep the counters
+  // and buffer at the incident, never the old host, media or startup stages.
+  const previous = isRetry ? lastPlayback : null;
+  lastPlayback = { route: route || 'auto', host: '', stalls: previous?.stalls || 0,
+    retries: previous ? previous.retries + 1 : 0, buffer: previous?.buffer || 0, at: Date.now() };
   const report = lastPlayback;
   // An old import/request finishing after the next video must not overwrite it.
   return values => { if (lastPlayback === report) updatePlaybackReport(values); };
@@ -29,8 +33,10 @@ export function startPlaybackReport(route) {
 export function updatePlaybackReport(values) {
   if (lastPlayback) Object.assign(lastPlayback, values, { at: Date.now() });
 }
-export function countPlaybackEvent(key) {
-  if (lastPlayback && (key === 'stalls' || key === 'retries')) lastPlayback[key]++;
+export function countPlaybackEvent(key, media) {
+  if (!lastPlayback || (key !== 'stalls' && key !== 'retries')) return;
+  lastPlayback[key]++;
+  if (media) lastPlayback.buffer = Math.round(bufferedAhead(media) * 10) / 10;
 }
 export function getPlaybackReport() { return lastPlayback ? { ...lastPlayback } : null; }
 export function bufferedAhead(video) {

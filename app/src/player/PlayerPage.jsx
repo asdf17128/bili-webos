@@ -44,7 +44,7 @@ import { translateCues } from './subTranslate';
 import { createDmTranslator } from './dmTranslate';
 import { titleMT, useTitlesMT } from '../utils/titlemt';
 import { t, getLocale } from '../i18n';
-import { applyDeniedRouting, cdnHostOf, deniedMediaFailure, isBanned, markFail, nativeCdnUrls, nativeRetryOrder, onShakaRetry, playbackCdnUrls } from './cdn';
+import { applyDeniedRouting, canRotateMedia, cdnHostOf, deniedMediaFailure, isBanned, markFail, nativeCdnUrls, nativeRetryOrder, onShakaRetry, playbackCdnUrls } from './cdn';
 import { createAutoCdnRouter } from './cdnAuto';
 import { useUpFollow } from '../hooks/useUpFollow';
 import { useAuthorFollowers } from '../hooks/useAuthorFollowers';
@@ -102,7 +102,7 @@ export default function RecoverablePlayer(props) {
     setAttempt({ source: props.video, key: attempt.key + 1, used: 0, video: null });
   }
   return <PlayerPage {...props} key={attempt.key} video={attempt.video || props.video}
-    onRetry={retry} autoRetryDelay={attempt.used < 2 ? 8000 * (attempt.used + 1) : 0} />;
+    onRetry={retry} isRetry={!!attempt.video} autoRetryDelay={attempt.used < 2 ? 8000 * (attempt.used + 1) : 0} />;
 }
 
 const PRIMARY_CONTROLS = ['like', 'coin', 'fav', 'later', 'prev', 'play', 'next', 'comments', 'settings'];
@@ -112,7 +112,7 @@ const engagementRelation = data => ({
   faved: !!data.favorite,
 });
 
-function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryDelay }) {
+function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, autoRetryDelay }) {
   useTitlesMT(); // re-render when list-title translations land (no-op on zh)
   const videoRef = useRef(null);
   const pointerDismissedRef = useRef(false);
@@ -559,7 +559,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
   // Initialize Shaka Player
   useEffect(() => {
     let mounted = true, player = null;
-    const report = startPlaybackReport(storage.getSettings().cdnRoute);
+    const report = startPlaybackReport(storage.getSettings().cdnRoute, isRetry);
     const trace = createStartupTrace(startup => report({ startup }), { start: openT.current });
     const media = videoRef.current;
     let extras = [], firstFrame = false;
@@ -661,6 +661,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
           failPlayback(err.category, err.code);
           err.handled = true;
         } else if (err?.category === 1) {
+          countPlaybackEvent('retries', media);
           try { player.retryStreaming(); } catch {}
         }
       });
@@ -1055,7 +1056,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
             // to their ending immediately after loading them from zero.
             resumeProgress = resumePosition(resumeProgress, dash.duration);
             const _tLoad = perfNow();
-            await activeResult(loadDash(player, dash, wantQn, resumeProgress, isActive, trace, { retryError: attempt === 1 ? lastErr : null, deniedHosts, attempt }));
+            await activeResult(loadDash(player, dash, wantQn, resumeProgress, isActive, trace, { retryError: attempt === 1 ? lastErr : null, deniedHosts, refreshOnDenial: attempt === 0 }));
             mark('po-shaka', perfNow() - _tLoad);
             if (rung > 0) console.warn('[loadVideo] fell back to qn=' + fallbackQn + ' (top rep failed to load/decode)');
             loaded = true;
@@ -1276,6 +1277,10 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
 
   async function loadDash(player, dash, wantQn, position, isActive, trace, options = {}) {
     const measure = (key, fn) => trace ? trace.measure(key, fn) : fn();
+    // Startup may fetch a fresh signature once. A switch or rollback already
+    // has a manifest: rotate its media URLs without spending another playurl.
+    // Do not let denials on the new tier mutate the working rollback route.
+    const deniedHosts = options.deniedHosts || new Set(options.previousRoute?.deniedHosts);
     const supported = type => {
       try { return !window.MediaSource?.isTypeSupported || window.MediaSource.isTypeSupported(type); }
       catch { return false; }
@@ -1320,17 +1325,19 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
         const trackReps = [representation, attempt.audioRepresentation].filter(Boolean);
         const nativeHosts = new Set(trackReps.flatMap(r => nativeCdnUrls(r).map(cdnHostOf)).filter(Boolean));
         const route = storage.getSettings().cdnRoute;
-        const trackHostSets = trackReps.map(r => new Set(playbackCdnUrls(r, route).map(cdnHostOf).filter(Boolean)));
         const proxyBase = mediaProxyBase();
+        const exact = nativeRetryOrder(options.retryError, trackReps, proxyBase) || options.previousRoute;
         const transform = !!(session && attempt.dolbyCodec);
         const runtime = dolbyRuntimeRef.current;
         let loadError = null;
         for (let deniedRotations = 0; deniedRotations < 4; deniedRotations++) {
           if (!isActive()) throw Object.assign(new Error('Load cancelled'), { code: 7000 });
-          const exact = deniedRotations === 0 ? nativeRetryOrder(options.retryError, trackReps, proxyBase) : null;
-          retryRouteRef.current = (exact || options.deniedHosts?.size)
-            ? { ...(exact || { rejected: null, alternatives: [] }), deniedHosts: options.deniedHosts }
+          // applyDeniedRouting only promotes signed alternatives present in
+          // this track's current URL list, never an address from another load.
+          const routeState = exact || deniedHosts.size
+            ? { rejected: exact?.rejected, alternatives: exact?.alternatives, deniedHosts }
             : null;
+          retryRouteRef.current = routeState;
           const epoch = runtime?.begin(transform ? session : null);
           player.configure({ streaming: { segmentPrefetchLimit: transform ? 0 : 1 } });
           const mpd = buildMPD(dash, representation, { ...attempt, frameRate: transform ? 60 : null });
@@ -1347,7 +1354,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
               setLoading(true);
               try {
                 await loadDash(player, { ...dash, video: [representation] }, selected.actualQn, pos, isActive, null,
-                  { strict: true, disableDolby: true, preferredAudioKind: attempt.audioKind, deniedHosts: options.deniedHosts, attempt: options.attempt });
+                  { strict: true, disableDolby: true, preferredAudioKind: attempt.audioKind, previousRoute: routeState });
                 if (isActive() && !paused) await media.play();
               } catch (error) {
                 if (isActive()) { setErrorMsg(t('播放暂时中断，请检查网络或切换线路')); setLoadError(true); }
@@ -1359,27 +1366,25 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
                 : (QUALITY_MAP[selected.actualQn] || String(selected.actualQn)),
               audio: attempt.audioLabel,
             };
-            loadedStreamRef.current = { mpd, format, quality: selected.actualQn, representation, dash, audioKind: attempt.audioKind };
+            loadedStreamRef.current = { mpd, format, quality: selected.actualQn, representation, dash, audioKind: attempt.audioKind, route: routeState };
             setStreamFormat(format); setCurrentQuality(selected.actualQn);
             updatePlaybackReport({ quality: selected.actualQn, videoCodec: attempt.dolbyCodec || representation.codecs, audioCodec: attempt.audioCodec });
             return selected.actualQn;
           } catch (e) {
             if (!isActive()) throw e;
             const denied = deniedMediaFailure(e);
-            if (denied && denied.host && options.deniedHosts) {
+            if (denied?.host && !deniedHosts.has(denied.host)) {
               const isNativeHost = nativeHosts.has(denied.host);
               if (isNativeHost) markFail(denied.host);
               if (!isNativeHost) {
                 cdnAutoRef.current?.deny?.(denied.host);
-                options.deniedHosts.add(denied.host);
-              } else if ((options.attempt || 0) >= 1 || deniedRotations > 0) {
-                options.deniedHosts.add(denied.host);
+                deniedHosts.add(denied.host);
+              } else if (!options.refreshOnDenial || deniedRotations > 0) {
+                deniedHosts.add(denied.host);
                 cdnAutoRef.current?.failed?.(denied.host);
               }
-              const affectedSets = trackHostSets.filter(set => set.has(denied.host));
-              const hasAlternativeHost = (affectedSets.length ? affectedSets : trackHostSets)
-                .some(set => Array.from(set).some(h => !options.deniedHosts.has(h)));
-              if (options.deniedHosts.has(denied.host) && deniedRotations < 3 && hasAlternativeHost) {
+              if (deniedHosts.has(denied.host) && deniedRotations < 3 &&
+                  canRotateMedia(denied, trackReps, route, proxyBase, deniedHosts)) {
                 loadError = e;
                 continue;
               }
@@ -1616,13 +1621,12 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
     const iv = setInterval(() => {
       const v = videoRef.current;
       const state = sample(v, loadingRef.current || loadErrorRef.current);
-      updatePlaybackReport({ buffer: Math.round(bufferedAhead(v) * 10) / 10 });
-      if (state.buffering && !wasBuffering) countPlaybackEvent('stalls');
+      if (state.buffering && !wasBuffering) countPlaybackEvent('stalls', v);
       wasBuffering = state.buffering;
       setBuffering(state.buffering && !state.failed);
       if (state.retry && dolbyRuntimeRef.current?.stalled()) return;
       if (state.retry) {
-        countPlaybackEvent('retries');
+        countPlaybackEvent('retries', v);
         try { shakaRef.current?.retryStreaming(); } catch { /* unloaded */ }
       }
       if (state.failed && !loadErrorRef.current) {
@@ -2297,7 +2301,6 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
     }, { kind: isBangumi ? 'pgc' : 'wbi', requested: requestedQuality(qn) });
     setLoading(true); setBuffering(false);
     cdnAutoRef.current?.setSource(null);
-    retryRouteRef.current = null;
     try {
       // A late unload must finish before any replacement DASH load starts.
       if (transition) {
@@ -2314,7 +2317,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
       if (switchHint) throw new Error('Playback API rejected quality switch');
       const meta = res?.result || res?.data;
       if (!meta?.dash) throw new Error('No DASH stream');
-      const served = await loadDash(player, meta.dash, qn === 'auto' ? undefined : qn, pos, isActive, switchTrace, { strict: qn !== 'auto', onLoad: () => { loadStarted = true; } });
+      const served = await loadDash(player, meta.dash, qn === 'auto' ? undefined : qn, pos, isActive, switchTrace, { strict: qn !== 'auto', previousRoute: previous?.route, onLoad: () => { loadStarted = true; } });
       if (!isActive()) return;
       switchTrace.ready(served);
       if (persistPreference) {
@@ -2326,19 +2329,23 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, autoRetryD
     } catch (e) {
       if (!isActive()) return;
       switchTrace.fail(e);
-      showPlayerToast(switchHint || t('画质切换失败，已保留原画质'));
       // A failed decoder load can unload the old stream; restore it at the
       // captured position, including the user's paused state.
-      if (previous) cdnAutoRef.current?.setSource(previous.representation);
+      if (previous) {
+        cdnAutoRef.current?.setSource(previous.representation);
+        retryRouteRef.current = previous.route;
+      }
       if (previous && (loadStarted || needsDashRestore)) {
         try {
           await loadDash(player, { ...previous.dash, video: [previous.representation] }, previous.quality, pos, isActive, null,
-            { strict: true, preferredAudioKind: previous.audioKind });
+            { strict: true, preferredAudioKind: previous.audioKind, previousRoute: previous.route });
           if (isActive() && !wasPaused) await videoRef.current.play();
         } catch (err) {
-          if (isActive()) { setErrorMsg(t('播放暂时中断，请检查网络或切换线路')); setLoadError(true); }
+          if (isActive()) { setErrorMsg(t('播放暂时中断，请检查网络或切换线路')); setRecoverable(true); setLoadError(true); }
+          return;
         }
       }
+      if (isActive()) showPlayerToast(switchHint || t('画质切换失败，已保留原画质'));
     } finally { if (isActive()) setLoading(false); }
   }, [video]);
 

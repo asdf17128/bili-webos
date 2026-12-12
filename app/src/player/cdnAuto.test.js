@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createCdnHealthStore, createAutoCdnRouter, rankCdnUrls, HEALTH_KEY } from './cdnAuto.js';
-import { AUTO_MIRRORS, CDN_ROUTES, applyDeniedRouting, cdnHostOf, deniedMediaFailure, markFail, playbackCdnUrls, resetCdnState } from './cdn.js';
+import { AUTO_MIRRORS, CDN_ROUTES, applyDeniedRouting, canRotateMedia, cdnHostOf, deniedMediaFailure, markFail, playbackCdnUrls, resetCdnState } from './cdn.js';
 
 const a = CDN_ROUTES.ali, b = CDN_ROUTES.hwo1;
 const url = host => `https://${host}/upgcxcode/fixture.m4s?upsig=fixture%2Fonly&x=1&x=2`;
@@ -147,4 +147,19 @@ test('cdnAuto deny immediately demotes a cached mirror host', () => {
   assert.equal(s.health.get(b).ok, false);
   assert.equal(cdnHostOf(r.order([url(a), url(b)])[0]), a);
   r.dispose();
+});
+
+test('an audio-only fallback cannot repair a refused video on the same host', () => {
+  resetCdnState();
+  const proxy = 'http://127.0.0.1:7654';
+  const tracks = [
+    { baseUrl: 'https://' + a + '/video' },
+    { baseUrl: 'https://' + a + '/audio', backupUrl: ['https://' + b + '/audio?sig=second'] },
+  ];
+  const retry = path => canRotateMedia({ host: a, uri: proxy + '/proxy/' + a + path }, tracks, 'auto', proxy, new Set([a]));
+  assert.equal(retry('/video'), false);
+  assert.equal(retry('/audio'), true);
+  const mirror = CDN_ROUTES.aliov;
+  const uri = proxy + '/proxy/' + mirror + '/upgcxcode/fixture.m4s?upsig=fixture%2Fonly&x=1&x=2';
+  assert.equal(canRotateMedia({ host: mirror, uri }, [rep], 'auto', proxy, new Set([mirror])), true);
 });

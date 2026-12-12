@@ -1,3 +1,5 @@
+import { sanitizeLoginFailure } from './loginTrace.js';
+
 // This is the ONLY export boundary. Never serialize raw API/service/errors,
 // URLs, cookies, UA strings or arbitrary keys, even in a local preview.
 export const DIAGNOSTIC_STAGES = ['svc', 'api', 'rcmd', 'view', 'playurl', 'playurl_legacy', 'cdn', 'cdnspeed', 'imgproxy'];
@@ -105,7 +107,7 @@ export function diagnosticDetail(row) {
   return Object.keys(safe).map(key => key + '=' + (typeof safe[key] === 'boolean' ? (safe[key] ? 'yes' : 'no') : safe[key])).join(' ');
 }
 
-export function buildDiagnosticReport({ version: appVersion, chromeMajor, nodeVersion, platform, route, checks, startup, qualitySwitch, errors, service, controls } = {}) {
+export function buildDiagnosticReport({ version: appVersion, chromeMajor, nodeVersion, platform, route, checks, startup, qualitySwitch, errors, service, controls, login, playback } = {}) {
   const report = {
     schema: 1, version: buildVersion(appVersion),
     context: diagnosticContextLines(service),
@@ -116,6 +118,20 @@ export function buildDiagnosticReport({ version: appVersion, chromeMajor, nodeVe
       return row ? { stage, status: allowed(row.status, STATUSES, 'fail'), ...fields(row) } : null;
     }).filter(Boolean),
   };
+  const loginFailure = sanitizeLoginFailure(login);
+  if (loginFailure) report.login = loginFailure;
+  if (playback && typeof playback === 'object') {
+    const summary = {};
+    for (const key of ['stalls', 'retries']) {
+      const count = playback[key];
+      if (Number.isInteger(count) && count >= 0 && count <= 9999) summary[key] = count;
+    }
+    if (summary.stalls || summary.retries) {
+      const buffer = playback.buffer;
+      if (Number.isFinite(buffer) && buffer >= 0 && buffer <= 3600) summary.bufferSec = Math.round(buffer * 10) / 10;
+      report.playback = summary;
+    }
+  }
   if (controls && typeof controls === 'object') {
     report.controls = {};
     for (const mode of ['playing', 'paused']) {
@@ -162,8 +178,12 @@ export function diagnosticReportText(input) {
   const lines = ['diag=1 app=' + r.version,
     'env chromeMajor=' + (r.environment.chromeMajor ?? '?') + ' node=' + r.environment.node + ' platform=' + r.environment.platform,
     'route=' + r.route];
-  for (const [mode, row] of Object.entries(r.controls || {})) lines.push('controls-' + mode + ': ' + Object.entries(row).map(([k,v]) => k + '=' + v).join(' '));
-  if (r.qualitySwitch) lines.push('quality-switch: ' + Object.entries(r.qualitySwitch).map(([k, v]) => k + '=' + v).join(' '));
+  const append = (name, row) => {
+    if (row) lines.push(name + ': ' + Object.entries(row).map(([k, v]) => k + '=' + v).join(' '));
+  };
+  append('login-failure', r.login);
+  append('playback', r.playback);
+  append('quality-switch', r.qualitySwitch);
   const startupLines = [];
   if (r.startup) {
     startupLines.push('startup ' + r.startup.state + ' ' + diagnosticDetail(r.startup));
@@ -172,6 +192,7 @@ export function diagnosticReportText(input) {
   // Keep the failed startup in the QR even when later probes fill the report.
   const failedStartup = r.startup?.state === 'failed';
   if (failedStartup) lines.push(...startupLines);
+  for (const [mode, row] of Object.entries(r.controls || {})) append('controls-' + mode, row);
   lines.push(...r.context);
   for (const row of r.checks) lines.push('[' + row.status + '] ' + row.stage + ' ' + diagnosticDetail(row));
   if (!failedStartup) lines.push(...startupLines);
@@ -184,8 +205,14 @@ export function diagnosticReportText(input) {
   return bounded.join('\n');
 }
 
+// Use one snapshot for both views so even a rounded failure age stays identical.
+export function buildDiagnosticFeedback(input) {
+  const text = diagnosticReportText(input);
+  const url = 'https://github.com/asdf17128/bili-webos/issues/new?title=' + encodeURIComponent('[diag] v' + buildVersion(input?.version)) +
+    '&body=' + encodeURIComponent(text).replace(/%20/g, '+');
+  return { text, url };
+}
+
 export function diagnosticIssueUrl(input) {
-  const body = diagnosticReportText(input);
-  return 'https://github.com/asdf17128/bili-webos/issues/new?title=' + encodeURIComponent('[diag] v' + buildVersion(input?.version)) +
-    '&body=' + encodeURIComponent(body).replace(/%20/g, '+');
+  return buildDiagnosticFeedback(input).url;
 }

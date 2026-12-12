@@ -27,3 +27,18 @@ test('export ignores arbitrary switch fields and bounds numeric values',()=>{
  const text=diagnosticReportText({qualitySwitch:{kind:'SECRET',state:'SECRET',stage:'SECRET',requested:Infinity,profile:-1,mediaCode:99999999,url:'https://SECRET',error:'SECRET'}});
  assert.doesNotMatch(text,/SECRET|Infinity|99999999|https|profile=/);
 });
+
+test('a rejected switch keeps the API code and numeric Shaka request details, never the payload', async () => {
+  for (const [type, request, http] of [[1, 'media', 403], [0, 'manifest', 502]]) {
+    let last;
+    const trace = createQualitySwitchTrace(value => { last = value; }, { kind: 'wbi', requested: 16 });
+    await trace.measure('url', () => ({ code: 0, data: { dash: { video: [{ baseUrl: 'https://SECRET' }] } } }));
+    trace.stage('load');
+    trace.fail({ code: 1001, category: 1, data: ['https://SECRET', http, 'PRIVATE', { Cookie: 'TOKEN' }, type] });
+    const text = diagnosticReportText({ qualitySwitch: last });
+    assert.match(text, /quality-switch: state=failed kind=wbi stage=load code=0/);
+    assert.match(text, new RegExp('reason=http http=' + http + ' request=' + request));
+    assert.match(text, /mediaCode=1001 category=1/);
+    assert.doesNotMatch(JSON.stringify(last) + text, /PRIVATE|SECRET|TOKEN|Cookie|https/);
+  }
+});

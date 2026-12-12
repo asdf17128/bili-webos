@@ -331,29 +331,32 @@ export default function App() {
     return () => window.removeEventListener('tv-back', handleBack);
   }, [playerVideo, liveRoom, showLogin, page]);
 
+  const applyProfile = useCallback(data => {
+    setUser({ mid: data.mid, uname: data.uname, face: data.face, membership: membership(data) });
+    setLoggedIn(true);
+  }, []);
+
   const loadUserInfo = useCallback(async () => {
     const generation = storage.getAuthGeneration();
     try {
       const res = await getNavInfo();
       if (generation !== storage.getAuthGeneration()) return;
       if (res?.data?.isLogin) {
-        setUser({ mid: res.data.mid, uname: res.data.uname, face: res.data.face, membership: membership(res.data) });
-        setLoggedIn(true);
+        applyProfile(res.data);
       } else if (res?.code === 0 && res?.data?.isLogin === false) {
         setUser(null); setLoggedIn(false);
       }
     } catch (err) {
       console.error('Nav info error:', err);
     }
-  }, []);
+  }, [applyProfile]);
 
-  const handleLogin = useCallback(() => {
+  const handleLogin = useCallback(data => {
     setShowLogin(false);
-    setLoggedIn(true);
-    loadUserInfo();
+    applyProfile(data);
     showToastMsg(t('登录成功'));
     setPage('recommend');
-  }, [loadUserInfo]);
+  }, [applyProfile]);
 
   const handleLogout = useCallback(async () => {
     if (logoutBusy.current) return;

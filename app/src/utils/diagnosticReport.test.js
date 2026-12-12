@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { describePlayResponse, diagnosticError, buildDiagnosticReport, diagnosticReportText, diagnosticIssueUrl, DIAGNOSTIC_STAGES } from './diagnosticReport.js';
+import { describePlayResponse, diagnosticError, buildDiagnosticReport, buildDiagnosticFeedback, diagnosticReportText, diagnosticIssueUrl, DIAGNOSTIC_STAGES } from './diagnosticReport.js';
 import { createStartupTrace } from '../player/startupTrace.js';
 
 const secret = 'PRIVATE_USER_93 SESSDATA=cookie-secret token=signed-secret 192.168.7.18 2001:db8::12 BV1privateTitle';
@@ -114,4 +114,41 @@ test('issue 71: a terminal load error reaches the issue body even with zero retr
   assert.doesNotMatch(body + JSON.stringify(startup), /PRIVATE|192\.168|signed-secret|Cookie|https?:/);
   assert.deepEqual(diagnosticError({code:1001, data:[secret,secret,secret,{},secret]}), {code:1001,reason:'http'});
   assert.deepEqual(diagnosticError({code:1001, data:[secret,502,null,{},0]}), {code:1001,reason:'http',http:502,request:'manifest'});
+});
+
+test('login failures and interrupted playback export only bounded evidence', () => {
+  const input = {
+    ...base,
+    login: { stage: 'scanned', reason: 'api_error', code: -352, ms: 4823, qrcode_key: secret, url: mediaUrl },
+    playback: { stalls: 2, retries: 1, buffer: 0.34, host: mediaUrl, data: secret },
+  };
+  const text = diagnosticReportText(input);
+  assert.match(text, /login-failure: stage=scanned reason=api_error code=-352 ms=4823/);
+  assert.match(text, /playback: stalls=2 retries=1 bufferSec=0.3/);
+  assert.equal(new URL(diagnosticIssueUrl(input)).searchParams.get('body'), text);
+  assert.doesNotMatch(text + JSON.stringify(buildDiagnosticReport(input)), /PRIVATE|BV1|SESSDATA|https|signed-secret|qrcode_key/);
+
+  const invalid = {
+    login: { stage: secret, reason: secret, code: '123', ms: Infinity },
+    playback: { stalls: 10000, retries: 0.5, buffer: secret },
+  };
+  assert.doesNotMatch(diagnosticReportText(invalid), /login-failure|playback:|PRIVATE|123|Infinity/);
+  assert.doesNotMatch(diagnosticReportText({ playback: { stalls: 0, retries: 0, buffer: 0 } }), /playback:/);
+  const partial = diagnosticReportText({
+    login: { stage: 'poll', reason: 'invalid_response', code: 123456789, ms: Infinity },
+    playback: { stalls: 1, retries: -1, buffer: Infinity },
+  });
+  assert.match(partial, /login-failure: stage=poll reason=invalid_response\n/);
+  assert.match(partial, /playback: stalls=1$/);
+  assert.doesNotMatch(partial, /123456789|Infinity|retries=|bufferSec=/);
+});
+
+test('preview and QR share the same rounded failure age at a time boundary', t => {
+  let now = 1499;
+  t.mock.method(Date, 'now', () => now++);
+  const { text, url } = buildDiagnosticFeedback({
+    ...base, service: { playback: { lastFailure: { at: 1000, kind: 'wbi' } } },
+  });
+  assert.match(text, /failure: wbi age=0s/);
+  assert.equal(new URL(url).searchParams.get('body'), text);
 });

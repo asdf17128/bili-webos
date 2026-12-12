@@ -175,6 +175,13 @@ if [ -n "$UX" ]; then
   node tools/test-proxy-logout.mjs
   node tools/test-manifest-mime.mjs
   node tools/test-player-loading.mjs
+  # The default Playwright browser may lack H.264/AAC. Opt in with a
+  # codec-capable channel, e.g. MEDIA_CHANNEL=chrome.
+  if [ -n "${MEDIA_CHANNEL:-}" ]; then
+    node tools/test-quality-failover-media.mjs
+  else
+    echo "SKIP: real DASH quality failover requires ffmpeg and MEDIA_CHANNEL=chrome"
+  fi
   node tools/test-player-controls.mjs
   node tools/test-player-adjacent.mjs
   node tools/test-player-resume.mjs

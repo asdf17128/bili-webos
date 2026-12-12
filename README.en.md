@@ -39,16 +39,17 @@ Use BiliTV in **English, Español or 中文**. English and Spanish interfaces al
 
 *Video quality and availability depend on the source, your Bilibili account, your TV and your region.*
 
-## What’s new in 2.7.0
+## What’s new in 2.8.0
 
-- **Split top player header & wall clock**: moves VOD title, creator/followers, multi-part badge, publish date, and quality/speed pills to a top-left bar with a live `HH:MM` clock and speed-adjusted end time on the top-right; aligns the live top header with the same clock while staying clear of the `LIVE` badge and chat rail, slimming down the bottom deck.
-- **Unified shelf cards & collection metadata**: extracts a shared `VideoCardView` across browse grids and player shelves, restoring publish dates, view counts, and durations on collection, multi-part, and creator submission cards.
-- **Search sorting, IME input & pagination**: adds instant Relevance / Most viewed / Newest sorting, refines Chinese IME commit behavior, adds a search button and load-more pagination, and fixes public search cover loading.
-- **UI & playback overhead reductions**: shares `IntersectionObserver` and progress subscriptions across cards, caches focus element refs, and stops subtitle rAF polling while paused.
+- Search videos, anime, films and TV, live rooms, and creators. Select a creator to browse their uploads.
+- Leave Search and come back to your query, filters, sort order, loaded pages and selected result. Switching accounts or restarting the app clears this position.
+- Video cards now share one layout across feeds, search, history, creator uploads and player recommendations.
+- Quality changes keep the current episode. Official single-file MP4 previews leave your full-episode progress intact.
+- Improved fallback to alternate media servers, QR sign-in retries and network diagnostics.
 
 Some older TVs still experience delayed controls during video playback. Investigation continues in [#34](https://github.com/asdf17128/bili-webos/issues/34).
 
-See the [full release notes](docs/releases/v2.7.0.md) and [changelog](CHANGELOG.md).
+See the [full release notes](docs/releases/v2.8.0.md) and [changelog](CHANGELOG.md).
 
 ## A closer look
 
@@ -98,7 +99,7 @@ Login information is stored on your TV and used to access your Bilibili account.
 
 [Report an issue](https://github.com/asdf17128/bili-webos/issues) · [Changelog](CHANGELOG.md) · [Development guide](docs/DEVELOPMENT.md) · [Test cases](docs/TESTCASES.md)
 
-See the [premium playback guide](docs/DOLBY_VISION.md) for quality and device limits, or the [home-network testing guide](docs/NETWORK-TESTING.md) for network troubleshooting. See the [changelog](CHANGELOG.md) and [2.7.0 validation report](docs/RELEASE-2.7.0.md) for release scope and verification limits. Some technical documents are in Chinese.
+See the [premium playback guide](docs/DOLBY_VISION.md) for quality and device limits, or the [home-network testing guide](docs/NETWORK-TESTING.md) for network troubleshooting. See the [changelog](CHANGELOG.md) and [2.8.0 validation report](docs/RELEASE-2.8.0.md) for release scope and verification limits. Some technical documents are in Chinese.
 
 [Premium badges and automatic quality](docs/MEMBER-EXPERIENCE.md) (Chinese documentation).
 

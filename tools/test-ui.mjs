@@ -47,7 +47,7 @@ const PROBE = `JSON.stringify({
   danmakuItems: document.querySelectorAll('.danmaku-item').length,
   liveRelay: window.__tvLiveRelay || null,
   checkUpdate: (function(){var r=Array.from(document.querySelectorAll('.settings-row')).find(function(x){return x.innerText.indexOf('检查更新')>=0});return r?(r.querySelector('.settings-row-value')?.innerText||'').trim():null})(),
-  liveBadge: Array.from(document.querySelectorAll('.video-card-duration')).some(function(e){return e.innerText.indexOf('直播')>=0}),
+  liveBadge: Array.from(document.querySelectorAll('.video-card-live')).some(function(e){return e.innerText.indexOf('直播')>=0}),
   recentLive: (function(){try{return JSON.parse(localStorage.getItem('bili_recentLive')||'[]').length}catch(e){return -1}})(),
   imgs: document.querySelectorAll('img').length,
   broken: Array.from(document.querySelectorAll('img')).filter(function(i){return i.complete&&i.naturalWidth===0}).length,

@@ -75,49 +75,11 @@ button, input { font-family: inherit; }
 .skeleton-title { background: #303139; }
 .skeleton-meta { background: #25262c; }
 
-/* Compact, shared text tracks keep titles and metadata aligned across cards. */
-.video-grid-viewport > .video-grid { padding-left: 56px !important; padding-right: 56px !important; grid-gap: 24px !important; }
-.video-card { background: var(--tv-card); border-radius: var(--tv-radius); transition: transform .16s cubic-bezier(.2,.7,.2,1); }
-.video-card-thumb { background: #292b32; }
-.video-card.focused { transform: scale(1.025); }
-.video-card.focused::after { border: 4px solid var(--tv-focus); border-radius: var(--tv-radius); }
-.video-card.holding::before { background: var(--tv-accent); }
-.video-card-info, .video-grid.cols-3 .video-card-info, .video-grid.cols-4 .video-card-info {
-  padding: 12px; height: auto; min-height: 0;
-}
-.video-card-title, .video-grid.cols-3 .video-card-title, .video-grid.cols-4 .video-card-title, .search-results-grid .video-card-title {
-  color: var(--tv-text); font-size: calc(23px * var(--ui-scale)); line-height: 1.25;
-  height: 2.5em; margin-bottom: 8px; font-weight: 500;
-}
-.video-grid.cols-4 .video-card-title, .search-results-grid .video-card-title { font-size: calc(22px * var(--ui-scale)); }
-.video-card-meta, .video-grid.cols-3 .video-card-meta, .video-grid.cols-4 .video-card-meta { display: flex; align-items: baseline; height: calc(24px * var(--ui-scale)); font-size: calc(18px * var(--ui-scale)); color: var(--tv-secondary); line-height: calc(24px * var(--ui-scale)); }
-.video-card .video-card-meta span { margin-right: 0; }
-.video-card .video-card-meta span + span { margin-left: 8px; }
-.video-card-author { display: flex; align-items: baseline; white-space: nowrap; flex: 1 1 auto; min-width: 0; margin-right: 10px; }
-.video-card-author:empty { display: none; }
-.video-card-author > span:first-child { overflow: hidden; text-overflow: ellipsis; }
-.video-card-author .followed-badge { font-size: calc(16px * var(--ui-scale)); color: var(--tv-secondary); border: 1px solid #5a5c67; border-radius: 4px; padding: 0 4px; line-height: 1.2; flex-shrink: 0; }
-.video-card-stats { flex: 0 1 auto; min-width: 0; max-width: 65%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--tv-muted); font-size: calc(18px * var(--ui-scale)); }
-.video-card-author:empty + .video-card-stats { max-width: 100%; }
-.video-card-stats:empty { display: none; }
-.video-card-duration { background: rgba(10,11,14,.88); bottom: 10px; right: 10px; border-radius: 5px; padding: 3px 8px; font-size: calc(17px * var(--ui-scale)); }
-.video-card-live { background: #ae3054; border-radius: 5px; letter-spacing: 1px; }
-
 /* Resume has a compact format: enough context to continue without crowding
    discovery. It scrolls with the feed instead of taking a permanent header. */
 .shelf-heading { display: flex; align-items: baseline; margin: 0 0 12px; }
 .shelf-heading h2 { font-size: calc(24px * var(--ui-scale)); font-weight: 600; }
 .resume-shelf { display: grid; grid-template-columns: repeat(3, 1fr); grid-gap: 24px; }
-.resume-card { display: flex; align-items: center; text-align: left; min-width: 0; height: calc(76px * var(--ui-scale) + 26px); background: var(--tv-card); border: 3px solid transparent; border-radius: 12px; padding: 0; color: var(--tv-text); cursor: pointer; outline: none; overflow: hidden; transition: transform .16s ease; }
-.resume-card.focused { border-color: var(--tv-focus); transform: scale(1.025); }
-.resume-cover { flex: none; position: relative; width: 164px; height: 100%; background: #303139; }
-.resume-cover img { width: 100%; height: 100%; object-fit: cover; }
-.resume-play { position: absolute; bottom: 12px; left: 12px; padding: 5px 6px; border-radius: 50%; background: rgba(0,0,0,.75); }
-.resume-progress { position: absolute; bottom: 0; left: 0; right: 0; height: 4px; background: rgba(255,255,255,.3); }
-.resume-progress i { display: block; height: 100%; background: var(--tv-accent); }
-.resume-info { padding: 8px 12px; min-width: 0; flex: 1; }
-.resume-title { font-size: calc(20px * var(--ui-scale)); line-height: 1.25; height: 2.5em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.resume-position { color: var(--tv-secondary); font-size: calc(18px * var(--ui-scale)); line-height: 1.35; margin-top: 4px; display: flex; justify-content: space-between; }
 .feed-heading { margin-top: 20px; margin-bottom: -8px; }
 
 /* Search: one native keyboard, two useful paths before any typing. */
@@ -214,7 +176,7 @@ button, input { font-family: inherit; }
 .login-page h1 { font-size: calc(44px * var(--ui-scale)); }
 
 @media (prefers-reduced-motion: reduce) {
-  .resume-card, .sidebar-label, .sidebar-wordmark, .player-btn { transition: none; }
+  .sidebar-label, .sidebar-wordmark, .player-btn { transition: none; }
 }
 .player-buffering {
   position: absolute;
@@ -246,23 +208,20 @@ button, input { font-family: inherit; }
    (header/footer use their own tags so they don't shift the count).
    --n = columns, --g = column gap, --gr = row gap. */
 @supports not (display: grid) {
-  .video-grid, .search-results-grid, .grid-skeleton, .resume-shelf, .config-preview, .related-grid {
+  .video-grid, .grid-skeleton, .resume-shelf, .config-preview {
     display: flex !important;
     flex-wrap: wrap;
     align-content: flex-start;
     gap: 0 !important; /* spacing comes from margins only (flex gap would double it where supported) */
     --n: 3; --g: 24px; --gr: 24px;
   }
-  .video-grid-viewport > .video-grid { gap: 0 !important; } /* beats the grid-gap !important above */
   .cols-2 { --n: 2; }
   .cols-3 { --n: 3; }
   .cols-4 { --n: 4; }
-  .search-results-grid { --g: 16px; --gr: 18px; }
   .grid-skeleton { --g: 24px; --gr: 28px; }
   .resume-shelf { --n: 3; }
   .config-preview { --n: 3; --g: 10px; --gr: 10px; }
-  .related-grid { --g: 14px; --gr: 14px; }
-  .video-grid > *, .search-results-grid > *, .grid-skeleton > *, .resume-shelf > *, .config-preview > *, .related-grid > * {
+  .video-grid > *, .grid-skeleton > *, .resume-shelf > *, .config-preview > * {
     flex: none;
     box-sizing: border-box;
     width: calc((100% - (var(--n) - 1) * var(--g)) / var(--n) - 0.5px); /* -0.5px: subpixel slack so N cells never wrap */

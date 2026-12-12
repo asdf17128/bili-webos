@@ -13,7 +13,7 @@ const baseline = process.argv.includes('--baseline');
 const output = process.env.CONTROLS_OUTPUT || '/tmp/bili-player-controls';
 await mkdir(output, { recursive: true });
 const reports = [];
-const sourcePaths = ['app/src/player/controlTiming.js', 'app/src/utils/diagnosticReport.js', 'app/src/components/DiagPanel.jsx', 'app/src/components/VideoCard.jsx', 'app/src/player/progressReporter.js', 'app/src/player/remoteRepeat.js', 'app/src/player/PlayerPrimaryControls.jsx', 'app/src/player/controlFocus.js', 'app/src/player/PlayerTimeline.jsx', 'app/src/player/PlayerWallClock.jsx', 'app/src/player/wallClock.js', 'app/src/player/PlayerRecommendationGrid.jsx', 'app/src/player/TimedDanmakuLayer.jsx', 'app/src/player/useMediaClock.js', 'app/src/player/PlayerPage.jsx', 'app/src/player/adjacentVideo.js', 'app/src/player/SubtitleLayer.jsx', 'app/src/player/playerControls.css', 'app/src/player/PlayerMoreControls.jsx', 'app/src/player/playerMoreControls.css', 'app/src/components/Icon.jsx', 'app/src/i18n/en.js', 'app/src/i18n/es.js', 'app/src/styles.css', 'app/src/tv-design.css', 'app/src/hooks/useAuthorFollowers.js', 'app/src/utils/authorFollowers.js'];
+const sourcePaths = ['app/src/player/controlTiming.js', 'app/src/utils/diagnosticReport.js', 'app/src/components/DiagPanel.jsx', 'app/src/components/VideoCard.jsx', 'app/src/components/CardGrid.jsx', 'app/src/components/video-card.css', 'app/src/player/progressReporter.js', 'app/src/player/remoteRepeat.js', 'app/src/player/PlayerPrimaryControls.jsx', 'app/src/player/controlFocus.js', 'app/src/player/PlayerTimeline.jsx', 'app/src/player/PlayerWallClock.jsx', 'app/src/player/wallClock.js', 'app/src/player/PlayerRecommendationGrid.jsx', 'app/src/player/TimedDanmakuLayer.jsx', 'app/src/player/useMediaClock.js', 'app/src/player/PlayerPage.jsx', 'app/src/player/adjacentVideo.js', 'app/src/player/SubtitleLayer.jsx', 'app/src/player/playerControls.css', 'app/src/player/PlayerMoreControls.jsx', 'app/src/player/playerMoreControls.css', 'app/src/components/Icon.jsx', 'app/src/i18n/en.js', 'app/src/i18n/es.js', 'app/src/styles.css', 'app/src/tv-design.css', 'app/src/hooks/useAuthorFollowers.js', 'app/src/utils/authorFollowers.js'];
 const hashSources = () => Promise.all(sourcePaths.map(async path => [path, createHash('sha256').update(await readFile(path)).digest('hex')])).then(Object.fromEntries);
 const sources = await hashSources();
 if (process.env.CONTROLS_ANALYZE_ONLY) {
@@ -148,10 +148,12 @@ async function fixture(options = {}) {
         const counters = [
           ['const videoRef = useRef(null);', 'PlayerPage'],
           ['const progress = duration > 0', 'PlayerTimeline'],
-          ['const thumb = thumbUrl', 'RecommendationCard'],
+          // Count the memoized component even when the shared view builds the thumbnail.
+          [/function RecommendationCard\d*\(\{[^}]*\}\) \{/, 'RecommendationCard'],
         ];
         for (const [needle, name] of counters) {
-          if (body.includes(needle)) body = body.replace(needle, `window.__renderCounts.${name} = (window.__renderCounts.${name} || 0) + 1;\n${needle}`);
+          const increment = `window.__renderCounts.${name} = (window.__renderCounts.${name} || 0) + 1;`;
+          body = body.replace(needle, needle instanceof RegExp ? `$&\n${increment}` : `${increment}\n$&`);
         }
         return route.fulfill({response, body});
       }

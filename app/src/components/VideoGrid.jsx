@@ -1,3 +1,4 @@
+import CardGrid from './CardGrid';
 import React, { useCallback, useEffect, useRef, useLayoutEffect } from 'react';
 import { thumbUrl } from '../utils/thumb';
 import { perfFlag, canPrefetch } from '../utils/perfFlags';
@@ -128,15 +129,7 @@ export default React.memo(function VideoGrid({ videos = [], group = 'content', s
       overflow: 'hidden',
       position: 'relative',
     }}>
-      <div ref={gridRef} className={`video-grid cols-${cols}`} style={{
-        display: 'grid',
-        gridTemplateColumns: `repeat(${cols}, 1fr)`,
-        gap: '24px',
-        padding: '24px 40px',
-        transform: 'translateY(0px)',
-        transition: 'transform 0.2s ease',
-        willChange: 'transform',
-      }}>
+      <CardGrid ref={gridRef} cols={cols} style={{ transform: 'translateY(0px)' }}>
         {/* <header>/<footer> tags (not div) keep :nth-of-type column math intact in the no-grid fallback */}
         {header && <header className="grid-header" style={{ gridColumn: '1 / -1' }}>{header}</header>}
         {videos.map((video, idx) => {
@@ -161,7 +154,7 @@ export default React.memo(function VideoGrid({ videos = [], group = 'content', s
         })}
         {footer && <footer className="grid-footer" style={{ gridColumn: '1 / -1' }}>{footer}</footer>}
         {!videos.length && <div className="empty-state">{t('暂无内容')}</div>}
-      </div>
+      </CardGrid>
     </div>
   );
 });

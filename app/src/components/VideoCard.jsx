@@ -5,6 +5,8 @@ import { thumbUrl } from '../utils/thumb';
 import { perfFlag } from '../utils/perfFlags';
 import { storage } from '../utils/storage';
 import { t } from '../i18n';
+import Icon from './Icon';
+import './video-card.css';
 import { mark } from '../utils/perf';
 import { titleMT, useTitlesMT } from '../utils/titlemt';
 
@@ -31,17 +33,27 @@ function observeThumb(el, callback) {
 
 const subscribeProgress = notify => storage.onProgressChange(notify);
 
+function cardBadge(video) {
+  if (video.isLive) {
+    if (video.liveStatus === 0) return t('未开播');
+    if (video.liveStatus === 2) return t('轮播');
+    return t('直播');
+  }
+  return video.cardBadge || (video.isBangumi || video.badge === '番剧' ? t('番剧') : null);
+}
+
 /**
  * Shared 10-foot video card layout used by browse grids and player shelves.
  * Callers own focus registration and image-loading strategy.
  */
 export const VideoCardView = React.memo(function VideoCardView({
   video,
-  thumb,
+  cols = 4,
+  resume = false,
   className = '',
   focused = false,
   followed = false,
-  badgeText = null,
+  badgeText = cardBadge(video),
   eager = true,
   imgLoading,
   showProgress = true,
@@ -56,15 +68,23 @@ export const VideoCardView = React.memo(function VideoCardView({
 
   // Refresh the resume bar when the player exits (fires once per exit).
   const localProgress = useSyncExternalStore(subscribeProgress, () => {
-    if (!showProgress) return 0;
+    // The continue-watching action targets an exact server part and time.
+    if (!showProgress || resume) return 0;
     const entry = video.bvid && !video.isLive && storage.getProgress(video.bvid);
     return entry ? entry.progress / entry.duration : 0;
   });
 
+  const thumb = thumbUrl(video.pic || video.cover || '', cols);
   const viewCount = video.stat?.view ?? video.play;
+  const title = cleanTitle(video.title);
+  const duration = video.duration;
+  const progress = localProgress || (video.progress > 0 && duration > 0 ? video.progress / duration : 0);
+  const Tag = resume ? 'button' : 'div';
+  const baseClass = resume ? 'resume-card' : 'video-card';
 
   return (
-    <div {...cardProps} className={`video-card${className ? ' ' + className : ''}${focused ? ' focused' : ''}`} role="button" aria-label={cleanTitle(video.title)}>
+    <Tag {...cardProps} className={`${baseClass}${className ? ' ' + className : ''}${focused ? ' focused' : ''}`}
+      role={resume ? undefined : 'button'} aria-label={resume ? undefined : title}>
       <div className="video-card-thumb" ref={holderRef}>
         {thumb && <span className="video-card-placeholder" aria-hidden="true">{t('封面暂不可用')}</span>}
         {thumb && eager && <img src={thumb} alt="" decoding="async" loading={imgLoading}
@@ -81,55 +101,39 @@ export const VideoCardView = React.memo(function VideoCardView({
             onImgError?.(e);
           }} />}
         {!thumb && <span className="video-card-missing">{t('封面暂不可用')}</span>}
+        {resume && <span className="resume-play"><Icon name="play" size={20} /></span>}
         {badgeText && <span className="video-card-live">{badgeText}</span>}
-        {video.duration != null && (
+        {!resume && !video.isLive && duration != null && duration !== '' && (
           <span className="video-card-duration">
-            {typeof video.duration === 'number' ? formatDuration(video.duration) : video.duration}
+            {typeof duration === 'number' ? formatDuration(duration) : duration}
           </span>
         )}
-        {showProgress && (() => {
-          // Watch-progress bar on EVERY list (owner request). The LOCAL map is
-          // this TV's live truth (written on player exit) — it outranks the
-          // server annotation on history rows, which is only as fresh as the
-          // page fetch ("都放一半了列表里还在一开始").
-          let p = localProgress;
-          if (!p && video.progress > 0 && video.duration > 0) {
-            p = video.progress / video.duration;
-          }
-          if (!(p > 0)) return null;
-          return (
-            // Blue again (owner) — readable now that the focus ring wraps the
-            // whole card instead of ending at the thumb's bottom edge.
-            <div style={{
-              position: 'absolute', bottom: 0, left: 0, right: 0, height: 5,
-              background: 'rgba(255,255,255,0.25)',
-            }}>
-              <div style={{
-                height: '100%', background: 'var(--tv-accent)',
-                width: `${Math.min(100, p * 100)}%`,
-              }} />
-            </div>
-          );
-        })()}
+        {showProgress && progress > 0 && (
+          <div className="video-card-progress"><i style={{ width: `${Math.min(100, progress * 100)}%` }} /></div>
+        )}
       </div>
-      <div className="video-card-info">
-        <div className="video-card-title">{titleMT(cleanTitle(video.title))}</div>
-        <div className="video-card-meta">
-          <div className="video-card-author">{video.owner?.name && <span>{cleanTitle(video.owner.name)}</span>}
-          {followed && <span className="followed-badge">{t('已关注')}</span>}</div>
-          <div className="video-card-stats">
-          {viewCount != null && <span>{formatCount(viewCount)}{video.isLive ? t('人气') : t('播放')}</span>}
-          {video.pubdate ? <span>{formatTime(video.pubdate)}</span> : null}
+      <div className={resume ? 'resume-info' : 'video-card-info'}>
+        <div className={resume ? 'resume-title' : 'video-card-title'}>{titleMT(title)}</div>
+        {resume ? <div className="resume-position">
+          {t('看到 {time}', { time: formatDuration(video.progress) })}<Icon name="arrow" size={18} />
+        </div> : <div className="video-card-meta">
+          <div className="video-card-author">
+            {video.owner?.name && <span>{cleanTitle(video.owner.name)}</span>}
+            {followed && <span className="followed-badge">{t('已关注')}</span>}
           </div>
-        </div>
+          <div className="video-card-stats">
+            {viewCount != null && <span>{formatCount(viewCount)}{video.isLive ? t('人气') : t('播放')}</span>}
+            {video.pubdate ? <span>{formatTime(video.pubdate)}</span> : null}
+          </div>
+        </div>}
       </div>
-    </div>
+    </Tag>
   );
 });
 
 export default React.memo(function VideoCard({
   video, focusId, row, col, group, onSelect, onLongPress, onNavigate, followed = false,
-  cols = Math.min(4, Math.max(2, storage.getSettings().gridCols || 3)),
+  cols = storage.getGridCols(),
 }) {
   const handleSelect = useCallback(() => {
     onSelect?.(video);
@@ -194,7 +198,6 @@ export default React.memo(function VideoCard({
   const eagerT = useRef(0);
   const mountT = useRef((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now());
   const imgRef = useRef(null);
-  const thumb = thumbUrl(video.pic || video.cover || '', cols);
   const handleImgLoad = useCallback(() => {
     mark('img', ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now()) - (eagerT.current || mountT.current));
   }, []);
@@ -205,10 +208,9 @@ export default React.memo(function VideoCard({
   return (
     <VideoCardView
       video={video}
-      thumb={thumb}
+      cols={cols}
       focused={isFocused}
       followed={followed}
-      badgeText={video.isLive ? t('直播') : (video.cardBadge || null)}
       eager={eager}
       holderRef={holderRef}
       imgRef={imgRef}

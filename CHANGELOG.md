@@ -8,6 +8,13 @@
 
 This log collects the release history previously included in the README. For earlier versions, see GitHub Releases. Unreleased entries describe the test branch, not the published package.
 
+## v2.8.0 search.2 — 本地测试
+
+- 搜索后切去其他栏目再回来，保留关键词、分类、排序、已加载的结果和当前卡片。UP 主投稿页也能接着浏览。切换账号或重启应用后重新开始。
+- 首页、搜索、投稿、历史和播放器推荐共用视频卡片和网格。相同列数下，封面比例、标题、信息行和焦点框保持一致。继续观看保留横向布局和准确的续播时间。
+- 历史里的直播状态统一显示在左上角，避免和时长、集数混在一起。
+- 影视条目只有官方单段 MP4 试看时，显示试看提示，片段播完即停，并保留原正片观看进度。
+
 ## v2.8.0 search.1 — 本地测试
 
 - 搜索结果可用遥控器选择「视频」「番剧」「影视」「直播」「UP 主」。切换分类保留关键词，返回视频时保留排序，只有当前分类会加载下一页。

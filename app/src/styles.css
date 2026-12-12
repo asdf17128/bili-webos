@@ -124,119 +124,6 @@ html, body, #root {
   display: none;
 }
 
-.video-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 20px 20px;
-}
-
-/* ===== Video Card ===== */
-.video-card {
-  border-radius: 12px;
-  overflow: hidden;
-  background: #12122a;
-  cursor: pointer;
-  outline: none;
-  contain: content;
-  /* NO content-visibility:auto. It collapses offscreen cards to zero height,
-     which (a) let the browser's scrollIntoView shove the overflow:hidden
-     wrapper (measured 608px on-device) on top of our transform scroll, pushing
-     the focused tile off-screen — the bug in PR #16 by @zachitect — and (b)
-     poisoned VideoGrid's row-pitch measurement (155px vs the real 342px). */
-  transform: scale(1);
-  transition: transform 0.15s ease;
-}
-.video-card.focused {
-  z-index: 10;
-  position: relative;
-  transform: scale(1.03);
-}
-/* Ring wraps the WHOLE card (thumb + title/UP/time) as a dedicated overlay:
-   an outline gets painted UNDER the composited cover image on the TV, so the
-   ring must be its own element above all card content. */
-.video-card.focused::after {
-  content: '';
-  position: absolute;
-  top: 0; left: 0; right: 0; bottom: 0;
-  border: 4px solid #00a1d6;
-  border-radius: 12px;
-  pointer-events: none;
-  z-index: 5;
-}
-/* 长按进度条(useFocus 的通用长按:按住 OK 800ms)。用一条自下而上生长的细线
-   表达等待,符合 DESIGN.md 第 5 条"细线+缓动,不用大数字大色块"。
-   只用 transform 动画,不触发布局。 */
-.video-card.holding::before {
-  content: '';
-  position: absolute;
-  left: 0; right: 0; bottom: 0;
-  height: 4px;
-  background: #00a1d6;
-  transform-origin: left center;
-  transform: scaleX(0);
-  animation: hold-grow 0.8s linear forwards;
-  pointer-events: none;
-  z-index: 6;
-}
-@keyframes hold-grow { to { transform: scaleX(1); } }
-
-.video-card-thumb {
-  width: 100%;
-  /* 16:9 via padding-top — aspect-ratio needs Chrome 88+, webOS 5/6 are 68/79
-     (the thumb collapses to 0 height there). Children go absolute. */
-  height: 0;
-  padding-top: 56.25%;
-  background: #1a1a2e;
-  overflow: hidden;
-  position: relative;
-}
-.video-card-thumb img {
-  position: absolute;
-  top: 0; left: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  will-change: auto;
-}
-.video-card-duration {
-  position: absolute;
-  bottom: 6px;
-  right: 8px;
-  background: rgba(0,0,0,0.8);
-  color: #fff;
-  font-size: calc(16px * var(--ui-scale));
-  padding: 2px 8px;
-  border-radius: 4px;
-}
-.video-card-info {
-  padding: 16px 10px 10px;
-}
-.video-card-title {
-  font-size: calc(28px * var(--ui-scale));
-  line-height: 1.35;
-  color: #ddd;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  margin-bottom: 8px;
-}
-.video-card.focused .video-card-title { color: #fff; }
-.video-card-meta {
-  font-size: calc(22px * var(--ui-scale));
-  color: #6a6a8a;
-}
-.video-card-meta span { margin-right: 14px; }
-
-/* Denser grids (3/4 columns) → smaller cards, so scale text + padding down. */
-.video-grid.cols-3 .video-card-title { font-size: calc(22px * var(--ui-scale)); }
-.video-grid.cols-3 .video-card-meta { font-size: calc(18px * var(--ui-scale)); }
-.video-grid.cols-3 .video-card-info { padding: 12px 9px 9px; }
-.video-grid.cols-4 .video-card-title { font-size: calc(20px * var(--ui-scale)); line-height: 1.3; }
-.video-grid.cols-4 .video-card-meta { font-size: calc(16px * var(--ui-scale)); }
-.video-grid.cols-4 .video-card-info { padding: 10px 8px 8px; }
-.video-grid.cols-4 .video-card-meta span { margin-right: 10px; }
-
 /* ===== Loading ===== */
 .loading {
   display: flex;
@@ -827,23 +714,8 @@ html, body, #root {
 .skeleton-title { height: 24px; width: 85%; border-radius: 4px; background: #212638; margin: 18px 0 12px; }
 .skeleton-meta { height: 18px; width: 48%; border-radius: 4px; background: #191e2d; }
 .grid-footer { text-align: center; padding: 12px 0 28px; }
-.video-card-title { color: #e6e8ee; }
-.video-card-meta { color: var(--tv-secondary); line-height: 1.5; }
-.video-grid.cols-4 .video-card-meta { font-size: calc(18px * var(--ui-scale)); }
-.video-card-info { min-height: 100px; }
-.video-card-thumb img { opacity: 0; transition: opacity 0.18s ease; }
-.video-card-thumb img.image-ready { opacity: 1; }
-.video-card-placeholder, .video-card-missing {
-  position: absolute; top: 50%; left: 0; right: 0; transform: translateY(-50%);
-  text-align: center; font-size: calc(18px * var(--ui-scale)); color: var(--tv-secondary);
-}
-.video-card-placeholder { visibility: hidden; }
-.image-failed .video-card-placeholder { visibility: visible; }
-.video-card-live { position: absolute; top: 12px; left: 12px; padding: 4px 10px; border-radius: 5px; color: #fff; background: #a42648; font-size: calc(16px * var(--ui-scale)); }
 .empty-state { color: var(--tv-secondary); }
 .search-help { font-size: calc(18px * var(--ui-scale)); line-height: 1.5; color: var(--tv-secondary); margin: 14px 4px 22px; }
-.search-results-grid .video-card-title { font-size: calc(22px * var(--ui-scale)); }
-.search-results-grid .video-card-meta { font-size: calc(18px * var(--ui-scale)); }
 .search-container .page-state { height: auto; min-height: 460px; }
 .search-container .grid-skeleton { padding-left: 0; padding-right: 0; }
 .login-page h1 { font-size: calc(36px * var(--ui-scale)); color: var(--tv-text); }
@@ -867,7 +739,7 @@ html, body, #root {
 .player-placeholder .tv-action { margin-top: 32px; }
 .settings-row.focused { box-shadow: 0 0 0 3px var(--tv-focus); }
 @media (prefers-reduced-motion: reduce) {
-  .video-card, .video-card-thumb img, .video-grid, .tv-action, .sidebar-item { transition: none !important; }
+  .tv-action, .sidebar-item { transition: none !important; }
   .toast { animation: none; }
 }
 

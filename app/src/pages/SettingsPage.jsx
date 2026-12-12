@@ -1,5 +1,6 @@
 import MembershipBadge from '../components/MembershipBadge';
 import { pgcIdentity } from '../utils/pgcIdentity';
+import CardGrid from '../components/CardGrid';
 import React, { useState } from 'react';
 import { storage } from '../utils/storage';
 import { getHistory, getLiveRoomInfo, mediaProxyBase, getToView } from '../api/client';
@@ -54,7 +55,7 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
   const [toview, setToview] = useState(null);   // null = 还没拉过
   const [toviewLoading, setToviewLoading] = useState(false);
   const [toast, setToast] = useState('');
-  const cols = Math.min(4, Math.max(2, storage.getSettings().gridCols || 3));
+  const cols = storage.getGridCols();
 
   const flash = React.useCallback((msg) => {
     setToast(msg);
@@ -143,7 +144,7 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
         return {
           kind: 'live', isLive: true, ts, roomid, bvid: 'live-' + roomid,
           title: item.title, pic: item.cover, owner: { name: item.author_name },
-          duration: t('未开播'),
+          liveStatus: 0,
           pubdate: ts, // card time = when it was watched
         };
       }
@@ -193,7 +194,7 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
         .map(r => ({
           kind: 'live', isLive: true, roomid: r.roomid, bvid: 'live-' + r.roomid,
           title: r.title, pic: r.cover, owner: { name: r.uname },
-          ts: r.ts || 0, duration: t('未开播'),
+          ts: r.ts || 0, liveStatus: 0,
           pubdate: r.ts || 0, // recentLive ts is unix seconds (see storage.js)
         }));
 
@@ -205,8 +206,7 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
           const res = await getLiveRoomInfo(it.roomid);
           const info = res?.data?.room_info;
           if (info) {
-            const status = info.live_status; // 0 未开播 / 1 直播 / 2 轮播
-            it.duration = status === 1 ? t('🔴 直播') : (status === 2 ? t('轮播') : t('未开播'));
+            it.liveStatus = Number(info.live_status);
             it.pic = info.cover || info.keyframe || it.pic;
             if (info.title) it.title = info.title;
           }
@@ -264,7 +264,7 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
                 {t('长按 OK:加入/移出稍后再看')}
               </div>
             )}
-            <div className={`video-grid cols-${cols}`} style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 24 }}>
+            <CardGrid cols={cols}>
               {list.map((v, i) => {
                 const row = Math.floor(i / cols) + 1;
                 return (
@@ -288,7 +288,7 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
                   />
                 );
               })}
-            </div>
+            </CardGrid>
           </>
         );
       })()}

@@ -2,10 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { getHistory } from '../api/client';
 import { storage } from '../utils/storage';
 import { useFocusable } from '../hooks/useFocus';
-import { thumbUrl } from '../utils/thumb';
-import { cleanTitle, formatDuration } from '../utils/format';
+import { VideoCardView } from './VideoCard';
 import { t } from '../i18n';
-import Icon from './Icon';
 
 let snapshot = null;
 
@@ -47,15 +45,8 @@ export function useContinueWatching(enabled) {
 function ResumeCard({ video, col, onSelect }) {
   const { props, isFocused } = useFocusable({ id: `content--1-${col}`, row: -1, col,
     onSelect: () => onSelect(video) });
-  return <button {...props} type="button" tabIndex={-1} data-resume-at={video.progress} className={`resume-card${isFocused ? ' focused' : ''}`}>
-    <div className="resume-cover"><img src={thumbUrl(video.pic, 4)} alt="" onError={e => { e.currentTarget.style.visibility = 'hidden'; }} />
-      <span className="resume-play"><Icon name="play" size={20} /></span>
-      <span className="resume-progress"><i style={{ width: `${Math.min(100, 100 * video.progress / video.duration)}%` }} /></span>
-    </div>
-    <div className="resume-info"><div className="resume-title">{cleanTitle(video.title)}</div>
-      <div className="resume-position">{t('看到 {time}', { time: formatDuration(video.progress) })}<Icon name="arrow" size={18} /></div>
-    </div>
-  </button>;
+  return <VideoCardView video={video} resume focused={isFocused}
+    cardProps={{ ...props, type: 'button', tabIndex: -1, 'data-resume-at': video.progress }} />;
 }
 
 export default function ContinueWatching({ items, onSelect }) {

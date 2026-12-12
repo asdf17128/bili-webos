@@ -100,7 +100,7 @@ export default function HomePage({ onPlayVideo, refreshKey, mode = 'recommend', 
   const snapshot = useRef(null);
   const loadMoreRef = useRef(null);
   const retryFocusRef = useRef(false);
-  const cols = Math.min(4, Math.max(2, storage.getSettings().gridCols || 3));
+  const cols = storage.getGridCols();
   // Keep raw pages and their seen IDs intact. Filtering only the rendered view
   // preserves dedupe, pagination and the original position when a hide is undone.
   const visibleVideos = useMemo(() => mode === 'recommend'

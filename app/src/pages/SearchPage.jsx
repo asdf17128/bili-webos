@@ -1,8 +1,10 @@
+import CardGrid from '../components/CardGrid';
 import React, { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import { fetchSearchPage, searchSuggest, getHotSearches } from '../api/client';
 import { SEARCH_CATEGORIES, searchCategory } from '../api/searchCategories';
 import { storage } from '../utils/storage';
-import { useFocusable, setFocus, onFocusChange, getCurrentFocusId, isHoverDriven, registerFocusable, unregisterFocusable } from '../hooks/useFocus';
+import { useFocusable, setFocus, onFocusChange, getCurrentFocusId, getContentMemory, isHoverDriven, registerFocusable, unregisterFocusable } from '../hooks/useFocus';
+import { useSearchViewport } from '../hooks/useSearchViewport';
 import VideoCard from '../components/VideoCard';
 import Icon from '../components/Icon';
 import { CreatorCard, CreatorVideos } from '../components/SearchCreator';
@@ -37,15 +39,14 @@ function FilterButton({ id, row, col, selected, className, label, onSelect, onNa
   return <button type="button" {...props} aria-pressed={selected} className={`tv-action ${className}`}>{label}</button>;
 }
 
-export default function SearchPage({ onPlayVideo, backRef }) {
-  const RESULT_COLS = Math.min(4, Math.max(2, storage.getSettings().gridCols || 3));
+// Keep the last search in this account's React state. Leaving removes the
+// actual controls, images and observers, so other pages can reuse focus IDs.
+export default React.memo(function SearchPage({ active, onPlayVideo, backRef }) {
+  const RESULT_COLS = storage.getGridCols();
   const [creator, setCreator] = useState(null);
-  const restore = useRef(null);
-  const openCreator = useCallback(item => {
-    restore.current = { id: getCurrentFocusId(), top: scrollRef.current?.scrollTop || 0 };
-    setCreator(item);
-  }, []);
-  const closeCreator = useCallback(() => setCreator(null), []);
+  const returning = useRef(false);
+  const closeCreator = useCallback(() => { returning.current = true; setCreator(null); }, []);
+  const [scrollRef, attachScroll] = useSearchViewport();
   const [keyword, setKeyword] = useState('');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -71,6 +72,7 @@ export default function SearchPage({ onPlayVideo, backRef }) {
   // Match useFocusable's commit phase so unmount cannot unregister the next
   // page's content-0-0 after that page has already registered it.
   useLayoutEffect(() => {
+    if (!active) return;
     if (creator) {
       if (backRef) backRef.current = closeCreator;
       return () => { if (backRef) backRef.current = null; };
@@ -79,27 +81,24 @@ export default function SearchPage({ onPlayVideo, backRef }) {
     // (arrowing onto 搜索), and stealing focus into the box would break sidebar
     // navigation. App's selectPage → focusFirstContent moves focus in on OK.
     registerFocusable('content-0-0', { row: 0, col: 0, group: 'content', onSelect: focusInput });
+    if (returning.current) {
+      returning.current = false;
+      setFocus(getContentMemory('search'), { restore: true });
+    }
     return () => unregisterFocusable('content-0-0');
-  }, [focusInput, creator, closeCreator, backRef]);
-
-  useLayoutEffect(() => {
-    if (creator || !restore.current) return;
-    scrollRef.current.scrollTop = restore.current.top;
-    setFocus(restore.current.id);
-    restore.current = null;
-  }, [creator]);
+  }, [active, focusInput, creator, closeCreator, backRef]);
 
   // Trending searches for the idle state.
   useEffect(() => {
+    if (!active || mode !== 'browse' || trending.length) return;
     let alive = true;
     getHotSearches(10).then(list => { if (alive) setTrending(list); });
     return () => { alive = false; };
-  }, []);
+  }, [active, mode, trending.length]);
 
   const [nextPage, setNextPage] = useState(null);
   const [moreStatus, setMoreStatus] = useState('');
   const pageLock = useRef(null);
-  const scrollRef = useRef(null);
   const [searchType, setSearchType] = useState(SEARCH_CATEGORIES[0].type);
   const category = searchCategory(searchType);
   const sortOptions = category.sorts || [];
@@ -115,7 +114,7 @@ export default function SearchPage({ onPlayVideo, backRef }) {
   const filterFocus = sortOptions.length ? `content-2-${activeOrderIndex}` : `content-1-${activeTypeIndex}`;
   const toFilter = direction => direction === 'up' ? filterFocus : undefined;
   const Card = category.target === 'creator' ? CreatorCard : VideoCard;
-  const selectResult = category.target === 'creator' ? openCreator : onPlayVideo;
+  const selectResult = category.target === 'creator' ? setCreator : onPlayVideo;
 
   const doSearch = useCallback(async (term, preview = false, requestedOrder = order, requestedType = searchType) => {
     const q = (term != null ? term : keywordRef.current).trim();
@@ -150,30 +149,30 @@ export default function SearchPage({ onPlayVideo, backRef }) {
       if (requestId !== requestRef.current) return;
       setError(err?.code === -412 || err?.code === -352 ? 'restricted' : 'failed');
     }
-    resultFocusRef.current = !preview && getCurrentFocusId() === 'content-0-0';
+    resultFocusRef.current = !preview && !!inputRef.current && getCurrentFocusId() === 'content-0-0';
     setLoading(false);
   }, [order, searchType]);
 
   useEffect(() => {
     if (loading || mode !== 'results' || !resultFocusRef.current) return;
     resultFocusRef.current = false;
-    if (getCurrentFocusId() === 'content-0-0') setFocus(results.length || error ? `content-${resultsStartRow}-0` : 'content-0-0');
+    if (inputRef.current && getCurrentFocusId() === 'content-0-0') setFocus(results.length || error ? `content-${resultsStartRow}-0` : 'content-0-0');
   }, [loading, mode, results, error, resultsStartRow]);
 
   useEffect(() => {
     const q = keyword.trim();
-    if (composing || !q || mode !== 'browse') return;
+    if (!active || composing || !q || mode !== 'browse') return;
     const timer = setTimeout(() => {
-      if (getCurrentFocusId() === 'content-0-0') doSearch(q, true);
+      if (inputRef.current && getCurrentFocusId() === 'content-0-0') doSearch(q, true);
     }, 900);
     return () => clearTimeout(timer);
-  }, [keyword, composing, mode, doSearch]);
+  }, [active, keyword, composing, mode, doSearch]);
 
   // An observer callback queued before a filter change must not fetch a page
   // for the new filter or append old results to it.
   const query = currentQuery.current;
   const loadMore = useCallback(async () => {
-    if (!nextPage || query !== currentQuery.current || pageLock.current !== null) return;
+    if (!scrollRef.current || !nextPage || query !== currentQuery.current || pageLock.current !== null) return;
     const generation = requestRef.current;
     pageLock.current = generation;
     setMoreStatus('正在加载更多…');
@@ -191,7 +190,7 @@ export default function SearchPage({ onPlayVideo, backRef }) {
   }, [nextPage, query, results]);
 
   useEffect(() => {
-    if (creator || mode !== 'results' || !nextPage || moreStatus || loading) return;
+    if (!active || creator || mode !== 'results' || !nextPage || moreStatus || loading) return;
     const root = scrollRef.current;
     const card = root?.querySelector('.search-results-grid > :last-child');
     if (!card) return;
@@ -220,11 +219,12 @@ export default function SearchPage({ onPlayVideo, backRef }) {
       root.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);
     };
-  }, [creator, mode, nextPage, moreStatus, loading, loadMore]);
+  }, [active, creator, mode, nextPage, moreStatus, loading, loadMore]);
 
   // Debounced autocomplete as the user types / dictates.
   const suggestTimer = useRef(null);
   useEffect(() => {
+    if (!active) return;
     const q = keyword.trim();
     if (suggestTimer.current) clearTimeout(suggestTimer.current);
     if (!q || q === lastSearchedRef.current) { setSuggestions([]); return; }
@@ -234,7 +234,7 @@ export default function SearchPage({ onPlayVideo, backRef }) {
       });
     }, 250);
     return () => { if (suggestTimer.current) clearTimeout(suggestTimer.current); };
-  }, [keyword]);
+  }, [active, keyword]);
 
   const onInputChange = useCallback((e) => {
     currentQuery.current = null;
@@ -266,7 +266,8 @@ export default function SearchPage({ onPlayVideo, backRef }) {
     setFocus('content-0-0');
   }, []);
 
-  if (creator) return <CreatorVideos creator={creator} onClose={closeCreator} onPlayVideo={onPlayVideo} />;
+  if (creator) return <CreatorVideos active={active} creator={creator} onClose={closeCreator} onPlayVideo={onPlayVideo} />;
+  if (!active) return null;
 
   const kw = keyword.trim();
   const historyItems = history.map(h => ({ key: h, icon: 'history', label: h, onPress: () => doSearch(h) }));
@@ -276,7 +277,7 @@ export default function SearchPage({ onPlayVideo, backRef }) {
       { title: t('搜索历史'), items: historyItems }];
 
   return (
-    <div ref={scrollRef} className="search-container" style={{ overflowY: 'auto' }}>
+    <div ref={attachScroll} className="search-container" style={{ overflowY: 'auto' }}>
       <header className="page-heading"><h1>{t('搜索')}</h1></header>
 
       <div className="search-bar"><Icon name="search" size={30} />
@@ -292,7 +293,7 @@ export default function SearchPage({ onPlayVideo, backRef }) {
           onCompositionStart={() => setComposing(true)}
           onCompositionEnd={() => setComposing(false)}
           onKeyDown={onInputKeyDown}
-          onFocus={() => { requestRef.current++; setLoading(false); setMode('browse'); setFocus('content-0-0'); }}
+          onFocus={() => setFocus('content-0-0')}
         />
         <FocusButton id="content-0-1" col={1} className="search-submit" onSelect={() => doSearch()}
           onNavigate={direction => direction === 'down' && mode === 'results' ? `content-1-${activeTypeIndex}` : undefined}>{t('搜索')}</FocusButton>
@@ -344,12 +345,7 @@ export default function SearchPage({ onPlayVideo, backRef }) {
           description={error === 'restricted' ? t('当前搜索请求受限，请稍后重试') : t('请检查网络连接后重试')}
           action={t('重试')} onNavigate={toFilter} onAction={() => doSearch(lastSearchedRef.current)} /> : results.length > 0 ? (
           <div style={{ marginTop: 18 }}>
-            <div className={`search-results-grid cols-${RESULT_COLS}`} style={{
-              display: 'grid',
-              gridTemplateColumns: `repeat(${RESULT_COLS}, 1fr)`,
-              gap: '18px 16px',
-              paddingBottom: 40,
-            }}>
+            <CardGrid className="search-results-grid" cols={RESULT_COLS} style={{ paddingBottom: 40 }}>
               {results.map((v, i) => {
                 const gridRow = Math.floor(i / RESULT_COLS);
                 const isFirstRow = gridRow === 0;
@@ -376,7 +372,7 @@ export default function SearchPage({ onPlayVideo, backRef }) {
                   />
                 );
               })}
-            </div>
+            </CardGrid>
             {moreStatus === '重试' ? <button className="tv-action" onClick={loadMore}>{t('重试')}</button> : moreStatus && <span role="status">{t(moreStatus)}</span>}
           </div>
         ) : (
@@ -394,4 +390,4 @@ export default function SearchPage({ onPlayVideo, backRef }) {
       )}
     </div>
   );
-}
+});

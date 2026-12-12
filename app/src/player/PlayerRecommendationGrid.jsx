@@ -1,6 +1,6 @@
+import CardGrid from '../components/CardGrid';
 import React, { memo } from 'react';
 import { VideoCardView } from '../components/VideoCard';
-import { thumbUrl } from '../utils/thumb';
 import { t } from '../i18n';
 
 // Focus moves frequently during playback. Build the image URL and pointer
@@ -8,13 +8,12 @@ import { t } from '../i18n';
 const RecommendationCard = memo(function RecommendationCard({
   video, index, isPart, nowPlaying, focused, onChoose, onHover,
 }) {
-  const thumb = thumbUrl(video.pic || video.cover || '', 4);
   return <VideoCardView
     video={video}
-    thumb={thumb}
+    cols={4}
     className="related-card"
     focused={focused}
-    badgeText={nowPlaying ? t('▶ 播放中') : null}
+    badgeText={nowPlaying ? t('▶ 播放中') : undefined}
     imgLoading={index < 8 ? 'eager' : 'lazy'}
     showProgress={!(isPart && video.page != null)}
     cardProps={{
@@ -26,7 +25,7 @@ const RecommendationCard = memo(function RecommendationCard({
 
 export default memo(function PlayerRecommendationGrid({ list, panelTab, currentCid, focusedIndex, onChoose, onHover }) {
   return (
-    <div className="related-grid video-grid cols-4" style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 24 }}>
+    <CardGrid className="related-grid" cols={4}>
       {list.map((video, index) => (
         <RecommendationCard
           key={video.cid || video.bvid || index}
@@ -39,6 +38,6 @@ export default memo(function PlayerRecommendationGrid({ list, panelTab, currentC
           onHover={onHover}
         />
       ))}
-    </div>
+    </CardGrid>
   );
 });

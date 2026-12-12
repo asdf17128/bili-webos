@@ -70,7 +70,7 @@ function FolderLibrary({ mode, userMid, onPlayVideo }) {
   const pageRef = useRef(1);
   const fetchingRef = useRef(false);
   const seenRef = useRef(new Set());
-  const cols = Math.min(4, Math.max(2, storage.getSettings().gridCols || 3));
+  const cols = storage.getGridCols();
   useEffect(() => {
     if (loading && retryFocusRef.current) {
       retryFocusRef.current = false; focusSidebar(); focusFirstContent();

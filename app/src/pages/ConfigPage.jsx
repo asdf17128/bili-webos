@@ -22,7 +22,7 @@ export default function ConfigPage({ onLogout, user, loggingOut = false }) {
   const [hasUpdate, setHasUpdate] = useState(false);
   const checking = useRef(false);
   const [settings] = useState(() => storage.getSettings());
-  const [gridCols, setGridCols] = useState(() => Math.min(4, Math.max(2, settings.gridCols || 3)));
+  const [gridCols, setGridCols] = useState(() => storage.getGridCols());
   const [showDanmakuSettings, setShowDanmakuSettings] = useState(false);
   const [cdnRoute, setCdnRoute] = useState(() => settings.cdnRoute || 'auto');
 

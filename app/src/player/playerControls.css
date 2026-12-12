@@ -541,7 +541,6 @@
    On small screens the expanded shelf may move the control deck above the
    viewport; Up returns to the deck instead of shrinking the video cards. */
 .player-controls-vod .related-grid { margin: 0; padding: 0; }
-.player-controls-vod .related-card { min-width: 0; text-shadow: none; color: var(--tv-text); }
 
 /* Compact the chrome, not the readable type, on 720p panels. */
 @media (max-height: 800px), (max-width: 1366px) {

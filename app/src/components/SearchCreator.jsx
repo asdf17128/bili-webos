@@ -1,7 +1,9 @@
+import CardGrid from './CardGrid';
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import { getUpVideos } from '../api/client';
 import { normalizeVideo, SEARCH_PAGE_SIZE } from '../api/searchCategories';
 import { claimRemoteFocus, getCurrentFocusId, setFocus, useFocusable } from '../hooks/useFocus';
+import { useSearchViewport } from '../hooks/useSearchViewport';
 import { t } from '../i18n';
 import { cleanTitle, formatCount } from '../utils/format';
 import { storage } from '../utils/storage';
@@ -33,8 +35,9 @@ export const CreatorCard = React.memo(function CreatorCard({ video, focusId, row
 
 const cardId = (index, cols) => `content-${1 + Math.floor(index / cols)}-${index % cols}`;
 
-export function CreatorVideos({ creator, onClose, onPlayVideo }) {
-  const cols = Math.min(4, Math.max(2, storage.getSettings().gridCols || 3));
+export function CreatorVideos({ active, creator, onClose, onPlayVideo }) {
+  const cols = storage.getGridCols();
+  const [scrollRef, attachScroll] = useSearchViewport();
   const [videos, setVideos] = useState(() => {
     const byId = new Map();
     for (const v of creator.previews || []) if (v?.bvid) byId.set(v.bvid, v);
@@ -70,7 +73,7 @@ export function CreatorVideos({ creator, onClose, onPlayVideo }) {
       const size = Number(response.data.page?.ps) || SEARCH_PAGE_SIZE;
       const more = rows.length && (total > 0 ? page * size < total : rows.length >= size && next.length > videos.length);
       // Don't steal focus if the viewer returned to another card during the request.
-      if (getCurrentFocusId() === footerId) {
+      if (scrollRef.current && getCurrentFocusId() === footerId) {
         if (next.length > videos.length) focusAfterLoad.current = cardId(videos.length, cols);
         else if (!more) focusAfterLoad.current = next.length ? cardId(0, cols) : 'content-0-0';
       }
@@ -90,21 +93,22 @@ export function CreatorVideos({ creator, onClose, onPlayVideo }) {
     return () => { pending.current = false; };
   }, []);
   useLayoutEffect(() => {
-    if (!focusAfterLoad.current) return;
+    if (!scrollRef.current || !focusAfterLoad.current) return;
     claimRemoteFocus();
     setFocus(focusAfterLoad.current);
     focusAfterLoad.current = null;
   }, [videos]);
 
-  return <div className="search-container creator-videos">
+  if (!active) return null;
+  return <div ref={attachScroll} className="search-container creator-videos">
     <header className="page-heading">
       <FocusButton className="creator-back" onSelect={() => { claimRemoteFocus(); onClose(); }}>{t('返回搜索')}</FocusButton>
       <h1>{t('UP主投稿 · {name}', { name: cleanTitle(creator.title) })}</h1>
     </header>
-    <div className={`search-results-grid cols-${cols}`} style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
+    <CardGrid className="search-results-grid" cols={cols}>
       {videos.map((video, i) => <VideoCard key={video.bvid} video={video} focusId={cardId(i, cols)}
         row={1 + Math.floor(i / cols)} col={i % cols} cols={cols} onSelect={onPlayVideo} />)}
-    </div>
+    </CardGrid>
     <div className="creator-footer">
       <div className="creator-status" role="status">
         {status === 'error' ? (videos.length ? t('暂时只能显示部分投稿') : t('投稿加载失败')) :

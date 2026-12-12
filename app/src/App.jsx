@@ -299,7 +299,7 @@ export default function App() {
         setLiveRoom(null);
       } else if (showLogin) {
         setShowLogin(false);
-      } else if (page === 'search' && searchBack.current) {
+      } else if (page === 'search' && searchBack.current && getCurrentFocusId()?.startsWith('content-')) {
         searchBack.current();
       } else if (getCurrentFocusId()?.startsWith('content-')) {
         // First Back from inside a page returns to the sidebar, landing on THIS
@@ -487,7 +487,7 @@ export default function App() {
     setTimeout(() => markAfterPaint('page-switch', t0), 0);
     if ((key === 'follow' || key === 'favorites') && !loggedIn) { setShowLogin(true); return; }
     if (key === page) {
-      if (refresh) {
+      if (refresh && key !== 'search') {
         resetContentMemory(); enterPageRef.current = key;
         setRefreshKeys(keys => ({ ...keys, [key]: (keys[key] || 0) + 1 }));
       }
@@ -523,7 +523,7 @@ export default function App() {
               mode={PARTITION_KEYS[page] != null ? 'partition' : page} rid={PARTITION_KEYS[page]}
               title={NAV_ITEMS.find(n => n.key === page)?.label()} />
           ) : null}
-          {page === 'search' && <SearchPage onPlayVideo={handlePlayVideo} backRef={searchBack} />}
+          <SearchPage key={user?.mid || 'guest'} active={page === 'search'} onPlayVideo={handlePlayVideo} backRef={searchBack} />
           {page === 'favorites' && (loggedIn ? <FavoritesPage userMid={user?.mid} onPlayVideo={handlePlayVideo} /> :
             <PageState title={t('收藏的好内容，在电视上看')} description={t('扫码登录，同步你的关注与收藏')} action={t('扫码登录')} onAction={() => setShowLogin(true)} />)}
           {page === 'settings' && <SettingsPage user={user} onPlayVideo={handlePlayVideo} onRequestLogin={() => setShowLogin(true)} />}

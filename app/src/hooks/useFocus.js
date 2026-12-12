@@ -33,7 +33,12 @@ export function setContentContext(key) {
   lastAnchor = null;
 }
 
-export function resetContentMemory() { contentMemory.delete(contentContext); }
+export function getContentMemory(context) { return contentMemory.get(context); }
+export function setContentMemory(context, id) {
+  if (id) contentMemory.set(context, id);
+  else contentMemory.delete(context);
+}
+export function resetContentMemory() { setContentMemory(contentContext, null); }
 
 function rememberedContent() {
   const id = contentMemory.get(contentContext);
@@ -49,7 +54,10 @@ function resolveContentFocus() {
   const request = pendingContentFocus;
   if (!request || request.context !== contentContext || Date.now() > request.until) return;
   const id = rememberedContent();
-  if (id) { cancelContentFocus(); setFocus(id); }
+  if (id) {
+    cancelContentFocus();
+    setFocus(id, { restore: id === getContentMemory(contentContext) });
+  }
 }
 
 // Pointer hover (Magic Remote) always moves the focus, so the highlighted item
@@ -100,10 +108,10 @@ let lastSidebarFocus = 'sidebar-0-0';
 // it scrolls the view the WRONG way / wedges (#11 v1.2.5 retest).
 let lastAnchor = null; // { group, row, col }
 
-function applyFocus(newId) {
+function applyFocus(newId, restore) {
   const prevId = currentFocusId;
   currentFocusId = newId;
-  if (newId?.startsWith('content-')) contentMemory.set(contentContext, newId);
+  if (newId?.startsWith('content-')) setContentMemory(contentContext, newId);
 
   // Remember sidebar position
   if (newId?.startsWith('sidebar-')) lastSidebarFocus = newId;
@@ -133,7 +141,17 @@ function applyFocus(newId) {
       const selfScrolled = !!(newEl.closest && newEl.closest('.video-grid-viewport'));
       // Native library cards also enlarge on focus. Center their row so the
       // finished scale animation cannot push the bottom edge out of view.
-      if (!hoverDriven && !selfScrolled) newEl.scrollIntoView({ block: newEl.classList.contains('video-card') ? 'center' : 'nearest' });
+      if (!hoverDriven && !selfScrolled) {
+        const card = newEl.classList.contains('video-card');
+        // Appending a page can leave a fully visible card below center. Keep
+        // that saved search viewport on re-entry, but reveal clipped cards.
+        const root = restore && card && newEl.closest('.search-container');
+        const bounds = root && root.getBoundingClientRect();
+        const box = root && newEl.getBoundingClientRect();
+        if (!root || box.top < bounds.top || box.bottom > bounds.bottom) {
+          newEl.scrollIntoView({ block: card ? 'center' : 'nearest' });
+        }
+      }
       if (selfScrolled) {                    // undo any stray wrapper scroll
         let p = newEl.parentElement;
         while (p && p !== document.body) {
@@ -171,14 +189,14 @@ export function unregisterFocusable(id) {
   if (currentFocusId === id) currentFocusId = null;
 }
 
-export function setFocus(id) {
+export function setFocus(id, options) {
   const entry = focusRegistry.get(id);
   if (!entry) return;
   // The pointer may already highlight the wheel's target row without scrolling
   // to it. A deliberate wheel/D-pad entry must still anchor that same cell.
   if (id === currentFocusId && (hoverDriven || (lastAnchor?.group === entry.group && lastAnchor.row === entry.row && lastAnchor.col === entry.col))) return;
   cancelContentFocus();
-  applyFocus(id);
+  applyFocus(id, options?.restore);
 }
 
 export function getCurrentFocusId() { return currentFocusId; }

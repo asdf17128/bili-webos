@@ -488,6 +488,117 @@ async function enterSearch(page, keyword = '分类测试') {
   await page.waitForSelector('.search-results-grid .focused');
 }
 
+await test('search return restores sorting, loaded pages, scroll and focus after sidebar preview', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const requests = [];
+  let append;
+  const holdPageTwo = new Promise(resolve => { append = resolve; });
+  await page.route('**/search/type?**', async route => {
+    const params = new URL(route.request().url()).searchParams;
+    const pn = Number(params.get('page'));
+    const prefix = (params.get('order') || 'default') + pn;
+    requests.push(prefix);
+    if (pn === 2) await holdPageTwo;
+    return route.fulfill({ json: { code: 0, data: { numPages: 3, result: items(prefix, 20) } } });
+  });
+  await enterSearch(page, '柯南');
+  await page.locator('.search-sort').nth(1).click();
+  await page.getByText(/^click1/).first().waitFor();
+  // The last row of page one stays near the bottom after page two arrives.
+  // Re-entering must not suddenly center this already visible result.
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown');
+  append();
+  await page.getByText(/^click2/).first().waitFor();
+  const top = () => page.locator('.search-container').evaluate(el => el.scrollTop);
+  const position = await top(), card = await focused(page);
+  assert.ok(position > 0);
+  assert.equal(card, 'content-7-1');
+  const box = await page.locator('.search-results-grid .focused').boundingBox();
+  assert.ok(box.y > 540 && box.y + box.height <= 1080, JSON.stringify(box));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await page.locator('.video-grid-viewport').waitFor();
+  assert.equal(await page.locator('.search-container').count(), 0);
+  await page.keyboard.press('ArrowUp');
+  await page.locator('.search-input').waitFor();
+  assert.equal(await focused(page), 'sidebar-0-0');
+  assert.equal(await page.locator('.search-input').inputValue(), '柯南');
+  assert.equal(await page.locator('.search-sort[aria-pressed=true]').innerText(), '最多播放');
+  assert.equal(await page.locator('.search-results-grid .video-card').count(), 40);
+  assert.equal(await top(), position);
+  await page.keyboard.press('Enter');
+  await page.waitForSelector('.search-results-grid .focused');
+  assert.equal(await focused(page), card);
+  assert.equal(await top(), position);
+  assert.deepEqual(requests, ['default1', 'click1', 'click2']);
+  // A clipped saved card still needs to be brought back into view.
+  await page.locator('.search-container').evaluate(el => { el.scrollTop -= 200; });
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForSelector('.search-results-grid .focused');
+  const restored = await page.locator('.search-results-grid .focused').boundingBox();
+  assert.ok(restored.y + restored.height <= 1080, JSON.stringify(restored));
+  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown');
+  await page.getByText(/^click3/).first().waitFor();
+  assert.equal(await page.locator('.search-results-grid .video-card').count(), 60);
+  assert.deepEqual(requests, ['default1', 'click1', 'click2', 'click3']);
+}, { cols: 4 });
+
+await test('search return accepts a late response without focusing the other page', async ({ page }) => {
+  await ready(page);
+  await page.locator('.sidebar-item').first().click();
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/search/type?**', async route => {
+    await held;
+    await route.fulfill({ json: { code: 0, data: { result: items('暂离', 12) } } });
+  });
+  const pending = page.waitForRequest('**/search/type?**');
+  await page.locator('.search-input').fill('暂离');
+  await page.keyboard.press('Enter');
+  const request = await pending;
+  await page.locator('.sidebar-item').nth(1).click();
+  await page.waitForSelector('.video-grid-viewport .video-card.focused');
+  const finished = page.waitForEvent('requestfinished', r => r === request);
+  release();
+  await finished;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await focused(page), 'content-0-0');
+  assert.equal(await page.locator('.search-input').count(), 0);
+  await page.locator('.sidebar-item').first().click();
+  await page.locator('.search-input').waitFor();
+  assert.equal(await page.locator('.search-input').inputValue(), '暂离');
+  assert.equal(await page.locator('.search-results-grid .video-card').count(), 12);
+});
+
+await test('search return clears session results on logout', async ({ page }) => {
+  await page.route('**/cookies/clear', route => route.fulfill({ json: { ok: true } }));
+  await enterSearch(page);
+  await page.locator('.sidebar-item').filter({ hasText: '设置' }).click();
+  await page.getByText('退出登录', { exact: true }).click();
+  await page.getByText('已退出登录', { exact: true }).waitFor();
+  await page.locator('.sidebar-item').first().click();
+  await page.locator('.search-input').waitFor();
+  assert.equal(await page.locator('.search-input').inputValue(), '');
+  assert.equal(await page.locator('.search-results-grid').count(), 0);
+}, { auth: true });
+
+await test('search return keeps the same card when column count changes', async ({ page }) => {
+  await enterSearch(page);
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await focused(page), 'content-4-2'); // Sixth card in three columns.
+  await page.locator('.sidebar-item').filter({ hasText: '设置' }).click();
+  await page.getByText('每行视频', { exact: true }).click();
+  await page.getByText('4 个', { exact: true }).click();
+  await page.locator('.sidebar-item').first().click();
+  await page.locator('.search-input').waitFor();
+  assert.equal(await page.locator('.search-input').inputValue(), '分类测试');
+  await page.waitForSelector('.search-results-grid.cols-4 .focused');
+  assert.equal(await focused(page), 'content-4-1');
+});
+
 await test('search category restriction stays on the chosen tab and retries only on OK', async ({ page }) => {
   const queries = [];
   await page.route('**/search/type?**', route => {
@@ -541,6 +652,18 @@ await test('search creator previews survive rejected uploads and Back restores t
   await page.keyboard.press('Enter');
   await page.getByText('更多投稿').waitFor();
   assert.equal(await page.locator('.creator-videos .video-card').count(), 2);
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowDown');
+  await page.locator('.video-grid-viewport').waitFor();
+  await page.keyboard.press('ArrowUp');
+  await page.locator('.search-container').waitFor();
+  assert.equal(await focused(page), 'sidebar-0-0');
+  assert.equal(await page.locator('.creator-videos .video-card').count(), 2);
+  await page.keyboard.press('ArrowRight');
+  await page.locator('.creator-videos .video-card.focused').waitFor();
+  assert.equal(await focused(page), 'content-1-0');
+  assert.equal(uploads, 2);
   await page.keyboard.press('Escape');
   await page.locator('.search-creator.focused').waitFor();
   assert.equal(await focused(page), 'content-2-1');

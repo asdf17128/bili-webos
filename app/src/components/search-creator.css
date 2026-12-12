@@ -51,6 +51,5 @@
 .creator-videos .page-heading { display: flex; align-items: center; margin-bottom: 12px; }
 .creator-back { flex: none; margin-right: 24px; }
 .creator-videos h1 { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.creator-videos .search-results-grid { display: grid; grid-gap: 18px 16px; }
 .creator-footer { text-align: center; margin-top: 28px; }
 .creator-status:not(:empty) { margin-bottom: 12px; }

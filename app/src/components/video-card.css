@@ -1,0 +1,156 @@
+/* All regular listings, search results and in-player suggestions. */
+.video-grid { display: grid; grid-gap: 24px; }
+.video-grid-viewport > .video-grid {
+  padding: 24px 56px;
+  transition: transform .2s ease;
+  will-change: transform;
+}
+
+.video-card, .resume-card {
+  min-width: 0;
+  border-radius: var(--tv-radius);
+  overflow: hidden;
+  background: var(--tv-card);
+  color: var(--tv-text);
+  text-shadow: none;
+  cursor: pointer;
+  outline: none;
+  contain: content;
+  /* Offscreen cards must retain their geometry for VideoGrid scrolling. */
+  transform: scale(1);
+  transition: transform .16s cubic-bezier(.2,.7,.2,1);
+}
+.video-card.focused, .resume-card.focused {
+  z-index: 10;
+  position: relative;
+  transform: scale(1.025);
+}
+/* Keep the ring above the TV's composited cover image. */
+.video-card.focused::after, .resume-card.focused::after {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;
+  border: 4px solid var(--tv-focus);
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 5;
+}
+.video-card.holding::before {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 4px;
+  background: var(--tv-accent);
+  transform-origin: left center;
+  transform: scaleX(0);
+  animation: hold-grow 0.8s linear forwards;
+  pointer-events: none;
+  z-index: 6;
+}
+@keyframes hold-grow { to { transform: scaleX(1); } }
+
+.video-card-thumb {
+  width: 100%;
+  /* 16:9 via padding-top — aspect-ratio needs Chrome 88+, webOS 5/6 are 68/79
+     (the thumb collapses to 0 height there). Children go absolute. */
+  height: 0;
+  padding-top: 56.25%;
+  background: #292b32;
+  overflow: hidden;
+  position: relative;
+}
+.video-card-thumb img {
+  position: absolute;
+  top: 0; left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity .18s ease;
+}
+.video-card-thumb img.image-ready { opacity: 1; }
+.video-card-placeholder, .video-card-missing {
+  position: absolute; top: 50%; left: 0; right: 0; transform: translateY(-50%);
+  text-align: center; font-size: calc(18px * var(--ui-scale)); color: var(--tv-secondary);
+}
+.video-card-placeholder { visibility: hidden; }
+.image-failed .video-card-placeholder { visibility: visible; }
+.video-card-live, .video-card-duration {
+  position: absolute;
+  max-width: calc(100% - 24px);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: 5px;
+  color: #fff;
+}
+.video-card-live {
+  top: 12px; left: 12px;
+  background: #ae3054;
+  padding: 4px 10px;
+  font-size: calc(16px * var(--ui-scale));
+  letter-spacing: 1px;
+}
+.video-card-duration {
+  bottom: 10px; right: 10px;
+  background: rgba(10,11,14,.88);
+  padding: 3px 8px;
+  font-size: calc(17px * var(--ui-scale));
+}
+.video-card-progress {
+  position: absolute;
+  bottom: 0; left: 0; right: 0;
+  height: 5px;
+  background: rgba(255,255,255,.25);
+}
+.video-card-progress > i { display: block; height: 100%; background: var(--tv-accent); }
+
+.video-card-info { padding: 12px; }
+.video-card-title, .resume-title {
+  color: var(--tv-text);
+  font-size: calc(23px * var(--ui-scale));
+  font-weight: 500;
+  line-height: 1.25;
+  height: 2.5em;
+  margin-bottom: 8px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cols-4 .video-card-title { font-size: calc(22px * var(--ui-scale)); }
+.video-card-meta, .resume-position {
+  display: flex;
+  align-items: baseline;
+  height: calc(24px * var(--ui-scale));
+  line-height: calc(24px * var(--ui-scale));
+  font-size: calc(18px * var(--ui-scale));
+  color: var(--tv-secondary);
+}
+.video-card-meta span + span { margin-left: 8px; }
+.video-card-author { display: flex; align-items: baseline; white-space: nowrap; flex: 1 1 auto; min-width: 0; margin-right: 10px; }
+.video-card-author:empty { display: none; }
+.video-card-author > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.video-card-author .followed-badge { font-size: calc(16px * var(--ui-scale)); color: var(--tv-secondary); border: 1px solid #5a5c67; border-radius: 4px; padding: 0 4px; line-height: 1.2; flex-shrink: 0; }
+.video-card-stats { flex: 0 1 auto; min-width: 0; max-width: 65%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--tv-muted); }
+.video-card-author:empty + .video-card-stats { max-width: 100%; }
+.video-card-stats:empty { display: none; }
+
+/* Compact, horizontal variant for the continue-watching shelf. */
+.resume-card {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  height: calc(76px * var(--ui-scale) + 26px);
+  border: none;
+  padding: 0;
+}
+.resume-card .video-card-thumb { flex: none; width: 164px; height: 100%; padding: 0; }
+.resume-play { position: absolute; bottom: 12px; left: 12px; padding: 5px 6px; border-radius: 50%; background: rgba(0,0,0,.75); }
+.resume-info { padding: 8px 12px; min-width: 0; flex: 1; }
+.resume-title { font-size: calc(20px * var(--ui-scale)); margin-bottom: 4px; }
+.resume-position { align-items: center; justify-content: space-between; }
+
+@media (prefers-reduced-motion: reduce) {
+  .video-card, .resume-card, .video-card-thumb img, .video-grid { transition: none; }
+}

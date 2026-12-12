@@ -63,6 +63,11 @@ export const storage = {
     this.set('proxyUrl', url);
   },
 
+  getGridCols() {
+    const cols = Number(this.getSettings().gridCols);
+    return cols === 2 || cols === 4 ? cols : 3;
+  },
+
   getSettings() {
     // Merge stored settings over the defaults so newly-added keys always have a
     // value even for users who saved settings before the key existed.

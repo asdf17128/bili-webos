@@ -168,6 +168,8 @@ if [ -n "$UX" ]; then
     done
   fi
   node tools/test-tv-ux.mjs
+  node tools/test-card-consistency.mjs
+  UX_LEGACY_LAYOUT=1 node tools/test-card-consistency.mjs
   node tools/test-session-proxy.mjs
   node tools/test-wbi-recovery.mjs
   node tools/test-recommendation-menu.mjs

@@ -16,7 +16,7 @@ const mocks = {
   '../api/client': `
     export const getRecommend = (...args) => globalThis.fixtureApi.recommend(...args);
     const forbidden = () => { throw new Error('Unexpected API boundary'); };
-    export const getPopular = forbidden, getRanking = forbidden, getFollowFeed = forbidden, getLiveList = forbidden;
+    export const getPopular = forbidden, getRanking = forbidden, getPartitionFeed = forbidden, getFollowFeed = forbidden, getLiveList = forbidden;
   `,
   '../components/VideoGrid': 'export default function VideoGrid() {}',
   '../components/PageState': 'export default function PageState() {}; export function GridSkeleton() {}; export function FocusButton() {}',

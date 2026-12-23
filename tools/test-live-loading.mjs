@@ -67,7 +67,7 @@ await test('live danmaku settings apply immediately without reconnect and restor
  await actual.waitFor();assert.equal(await actual.evaluate(e=>getComputedStyle(e).fontSize),'28px');
  await page.keyboard.press('ArrowDown');for(let i=0;i<3;i++)await page.keyboard.press('ArrowRight');await page.keyboard.press('Enter');
  await page.getByRole('dialog',{name:'弹幕设置'}).waitFor();
- assert.equal(await page.locator('.dm-setting-row').count(),9);
+ assert.equal(await page.locator('.dm-setting-row').count(),10);
  assert.equal(await page.getByRole('button',{name:/弹幕行间距/}).count(),1);
  assert.equal(await page.getByRole('status').count(),0,'no unsupported mask loading status in live');
  await page.keyboard.press('Enter');await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');
@@ -79,18 +79,33 @@ await test('live danmaku settings apply immediately without reconnect and restor
  await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.bili_settings).danmakuGap),2);
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.bili_settings).danmakuDensity),24);
+ const merge=page.getByRole('button',{name:/合并重复弹幕/});
+ assert.equal(await merge.locator('strong').innerText(),'关');
+ await merge.click();
  const saved=await page.evaluate(()=>JSON.parse(localStorage.bili_settings));
+ assert.equal(saved.danmakuMerge,true);
  for(const key of ['danmakuTop','danmakuBottom','danmakuColor'])assert.equal(saved[key],false,'live preserves hidden VOD preference');assert.equal(saved.danmakuMask,true);
  await page.waitForTimeout(1500);
  await page.screenshot({path:`${output}/live-danmaku-settings.png`});
  await page.keyboard.press('Escape');await page.locator('.dm-settings').waitFor({state:'detached'});
  assert.equal(await page.locator('.player-control.focused').innerText(),'弹幕设置');
  await page.evaluate(()=>window.__testLivePush('after'));
- assert.equal(await page.locator('.danmaku-item').filter({hasText:'after'}).evaluate(e=>getComputedStyle(e).fontSize),'36px');
+ const after=page.locator('.danmaku-item').filter({hasText:'after'});
+ assert.deepEqual(await after.allTextContents(),['after']);
+ const original=await after.elementHandle();
+ for(const n of [2,3]){
+  await page.evaluate(()=>window.__testLivePush('after'));
+  await page.waitForFunction(({item,n})=>item.isConnected && item.textContent==='after ×'+n,{item:original,n});
+  assert.equal(await after.count(),1);
+  const box=await after.boundingBox();
+  assert.ok(Math.abs(box.x+box.width/2-960)<=1,'live repeats also stay centered');
+ }
+ assert.equal(await after.evaluate(e=>getComputedStyle(e).fontSize),'36px');
  assert.equal(calls(),1);assert.equal(await page.evaluate(()=>window.__sources.length),1);
  assert.equal(await page.evaluate(()=>window.__testLiveSubCount),1,'settings do not restart the chat subscription');
  await page.keyboard.press('Enter');await page.getByRole('dialog',{name:'弹幕设置'}).waitFor();
  assert.match(await page.locator('.dm-setting-row').first().innerText(),/大/);
+ assert.equal(await merge.locator('strong').innerText(),'开');
  // Closing by pointer must not bubble into the video's toggle handler.
  await page.getByRole('dialog').getByRole('button',{name:'返回',exact:true}).click();
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.bili_settings).danmaku),true);

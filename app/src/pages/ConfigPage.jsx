@@ -5,6 +5,7 @@ import { useFocusable, setCustomKeyHandler, setFocus } from '../hooks/useFocus';
 import { getLatestVersion } from '../api/client';
 import { APP_VERSION, BUILD_VERSION, compareVersions } from '../version';
 import DanmakuSettings from '../components/DanmakuSettings';
+import PartitionEditor from '../components/PartitionEditor';
 import DiagPanel from '../components/DiagPanel';
 import { t, getLocale, setLanguage, availableLanguages } from '../i18n';
 
@@ -16,13 +17,14 @@ const UI_SCALES = [
   { v: 1.25, label: '特大' },
 ];
 
-export default function ConfigPage({ onLogout, user, loggingOut = false }) {
+export default function ConfigPage({ onLogout, user, loggingOut = false, partitionIds, onPartitionsSaved }) {
   const [proxyUrl] = useState(() => storage.getProxyUrl());
   const [updateMsg, setUpdateMsg] = useState('');
   const [hasUpdate, setHasUpdate] = useState(false);
   const checking = useRef(false);
   const [settings] = useState(() => storage.getSettings());
   const [gridCols, setGridCols] = useState(() => storage.getGridCols());
+  const [editPartitions, setEditPartitions] = useState(false);
   const [showDanmakuSettings, setShowDanmakuSettings] = useState(false);
   const [cdnRoute, setCdnRoute] = useState(() => settings.cdnRoute || 'auto');
 
@@ -164,6 +166,15 @@ export default function ConfigPage({ onLogout, user, loggingOut = false }) {
       (v) => { setGridCols(v); storage.setSettings({ ...storage.getSettings(), gridCols: v }); }),
   });
 
+  const { props: partitionProps } = useFocusable({
+    id: 'content-3-1', row: 3, col: 1, group: 'content',
+    onSelect: () => setEditPartitions(true),
+  });
+  const closePartitions = () => {
+    setEditPartitions(false);
+    setFocus('content-3-1');
+  };
+
   const { props: danmakuScaleProps } = useFocusable({
     id: 'content-4-0', row: 4, col: 0, group: 'content',
     onSelect: () => setShowDanmakuSettings(true),
@@ -292,9 +303,15 @@ export default function ConfigPage({ onLogout, user, loggingOut = false }) {
         <span className="settings-row-value">{PLAYBACK_MODES.find(o => o.v === playbackMode).label}</span>
       </div>
 
-      <div className="settings-row" {...gridProps}>
-        <span>{t('每行视频')}</span>
-        <span className="settings-row-value">{t('{n} 个', { n: gridCols })}</span>
+      <div className="config-layout-row">
+        <div className="settings-row" {...gridProps}>
+          <span>{t('每行视频')}</span>
+          <span className="settings-row-value">{t('{n} 个', { n: gridCols })}</span>
+        </div>
+        <div className="settings-row" {...partitionProps} role="button" aria-haspopup="dialog">
+          <span>{t('侧栏分区')}</span>
+          <span className="settings-row-value">{t('编辑')} ›</span>
+        </div>
       </div>
 
       <div className="settings-row" {...danmakuScaleProps}>
@@ -338,6 +355,13 @@ export default function ConfigPage({ onLogout, user, loggingOut = false }) {
       </div>
 
 
+      {editPartitions && <PartitionEditor initialIds={partitionIds} onClose={closePartitions}
+        onSave={ids => {
+          if (!storage.setSettings({ ...storage.getSettings(), sidebarPartitions: ids })) return false;
+          onPartitionsSaved(ids);
+          closePartitions();
+          return true;
+        }} />}
       {showDanmakuSettings && <DanmakuSettings onClose={() => { setShowDanmakuSettings(false); setFocus('content-4-0'); }} />}
 
       {picker && (

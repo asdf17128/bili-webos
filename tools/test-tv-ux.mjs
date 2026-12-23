@@ -122,7 +122,17 @@ async function fixture(options = {}) {
       if (options.slowFolder === folder) await new Promise(r => setTimeout(r, 1000));
       body.data = { medias: items(`收藏${folder}`).map(v => ({ ...v, cover: v.pic, upper: v.owner })), has_more: false };
     }
-    if (url.pathname.endsWith('/ranking/v2')) body.data = { list: items('分区') };
+    if (url.pathname.endsWith('/ranking/v2')) {
+      calls.ranking = url.searchParams.get('rid');
+      body.data = { list: items('分区') };
+    }
+    if (url.pathname.endsWith('/region/feed/rcmd')) {
+      const rid = url.searchParams.get('from_region'), pn = url.searchParams.get('display_id');
+      (calls.regions ||= []).push([rid, pn]);
+      if (pn === '3') body = { code: 62013 };
+      else body.data = { archives: items('频道' + pn, 15).map(({ owner, pic, ...video }) =>
+        ({ ...video, goto: 'av', author: owner, cover: pic })) };
+    }
     if (url.pathname.endsWith('/search/square')) body.data = { trending: { list: [{ keyword: '风景' }, { keyword: '音乐' }] } };
     if (url.pathname.endsWith('/search/type')) {
       const q = url.searchParams.get('keyword');
@@ -145,6 +155,122 @@ async function test(name, fn, options) {
 }
 const focused = page => page.evaluate(() => document.querySelector('[data-focus-id].focused')?.getAttribute('data-focus-id'));
 const ready = page => page.waitForSelector('.video-card');
+
+const sidebarNames = page => page.locator('.sidebar-label').allTextContents().then(names => names.slice(6, -2));
+const defaultNames = ['游戏', '动画', '音乐', '知识', '娱乐', '鬼畜'];
+const partitionDialog = page => page.locator('.partition-editor');
+const openPartitions = async page => {
+  await ready(page);
+  await page.locator('.sidebar-item').last().click();
+  await page.locator('.config-layout-row .settings-row').last().click();
+  await partitionDialog(page).waitFor();
+};
+
+await test('issue 74: remote toggles, sorts, saves, restores focus and the correct ranking', async ({ page, calls }) => {
+  await ready(page);
+  assert.deepEqual(await sidebarNames(page), defaultNames);
+  const press = async (...keys) => { for (const key of keys) await page.keyboard.press(key); };
+  await press('Escape', 'ArrowUp', 'ArrowUp', 'ArrowRight');
+  await page.waitForSelector('.config-page .settings-row.focused');
+  await press('ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowRight', 'Enter');
+  const panel = partitionDialog(page);
+  await panel.waitFor();
+  assert.equal(await panel.locator('.partition-list').count(), 2);
+  await page.screenshot({ path: output + '/partitions.png' });
+  await press('ArrowDown', 'ArrowDown', 'Enter'); // Add Tech
+  await press('ArrowRight', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowRight');
+  await press('ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowUp');
+  await page.screenshot({ path: output + '/partitions-sorting.png' });
+  const names = ['科技数码', ...defaultNames];
+  assert.deepEqual(await panel.locator('.partition-list').last().locator('.partition-name').allTextContents(), names);
+  assert.deepEqual(await sidebarNames(page), defaultNames, 'changes remain staged');
+  await press('Enter', 'ArrowUp', 'Enter'); // finish sorting, wrap to Save
+  await panel.waitFor({ state: 'detached' });
+  assert.deepEqual(await sidebarNames(page), names);
+  assert.equal(await focused(page), 'content-3-1');
+  await press('Escape');
+  assert.equal(await page.locator('.sidebar-item.focused').innerText(), '设置');
+  await press('ArrowDown');
+  assert.equal(await focused(page), 'sidebar-0-0');
+  await page.reload(); await ready(page);
+  assert.deepEqual(await sidebarNames(page), names);
+  await page.locator('.sidebar-item').filter({ hasText: '科技数码' }).click();
+  await page.locator('.browse-header h1').filter({ hasText: '科技数码' }).waitFor();
+  await page.waitForSelector('.browse-page .video-card.focused');
+  assert.equal(calls.ranking, '1012');
+  await press('Escape');
+  assert.equal(await focused(page), 'sidebar-6-0');
+});
+
+await test('issue 74: pointer hides everything, cancels edits, saves empty, then restores defaults', async ({ page }) => {
+  await openPartitions(page);
+  const panel = partitionDialog(page);
+  const click = name => panel.getByRole('button', { name, exact: true }).click();
+  await click('隐藏游戏');
+  await page.keyboard.press('Backspace');
+  assert.deepEqual(await sidebarNames(page), defaultNames);
+  await page.keyboard.press('Enter');
+  for (const name of defaultNames) await click('隐藏' + name);
+  await click('保存');
+  assert.deepEqual(await sidebarNames(page), []);
+  await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
+  assert.equal(await focused(page), 'sidebar-7-0');
+  await page.reload();
+  await openPartitions(page);
+  assert.deepEqual(await sidebarNames(page), []);
+  await click('恢复默认');
+  await click('上移音乐'); await click('下移音乐');
+  await click('保存');
+  assert.deepEqual(await sidebarNames(page), defaultNames);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.bili_settings).gridCols), 4);
+}, { cols: 4, scale: 1.25 });
+
+await test('issue 74: non-ranked channel uses current paged feed and stops at end', async ({page,calls}) => {
+  await openPartitions(page);
+  await page.getByRole('button', { name:'展示生活兴趣' }).click();
+  await page.getByRole('button', { name:'保存' }).click();
+  await page.locator('.sidebar-item').filter({hasText:'生活兴趣'}).click();
+  await page.waitForSelector('.browse-page .video-card.focused');
+  assert.equal(calls.ranking, undefined);
+  assert.match(await page.locator('.video-card.focused').innerText(), /生活记录者/);
+  for (let i=0; i<4; i++) await page.keyboard.press('ArrowDown');
+  await page.getByText(/频道2/).first().waitFor();
+  for (let i=0; i<6; i++) await page.keyboard.press('ArrowDown');
+  await page.getByText('已显示全部内容', {exact:true}).waitFor();
+  assert.deepEqual(calls.regions, [['1030','1'],['1030','2'],['1030','3']]);
+});
+
+for (const language of ['zh', 'en', 'es']) {
+  await test('issue 74: large text, all categories, deep focus and storage error ('+language+')', async ({page}) => {
+    await openPartitions(page);
+    const panel = partitionDialog(page);
+    const labels = await panel.locator('.partition-name').allTextContents();
+    assert.equal(new Set(labels).size, 31);
+    if (language !== 'zh') assert.doesNotMatch(await panel.innerText(), /[一-龥]/);
+    const clipped = await panel.locator('button, .partition-name').evaluateAll(nodes =>
+      nodes.filter(el => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1).map(el => el.textContent));
+    assert.deepEqual(clipped, []);
+    await page.screenshot({path:output+'/partitions-'+language+'-large.png'});
+    for (let i=0; i<25; i++) await page.keyboard.press('Enter');
+    assert.equal(await panel.locator('.partition-list').last().locator('.partition-name').count(), 31);
+    const save = panel.locator('footer button').last();
+    await page.evaluate(() => {
+      window.realSet = Storage.prototype.setItem;
+      Storage.prototype.setItem = () => { throw new Error('quota'); };
+    });
+    await save.click();
+    assert.equal((await sidebarNames(page)).length, 6);
+    await page.evaluate(() => { Storage.prototype.setItem = window.realSet; });
+    await save.click();
+    assert.equal((await sidebarNames(page)).length, 31);
+    await page.keyboard.press('Escape');
+    assert.equal(await focused(page), 'sidebar-38-0');
+    const box = await page.locator('.sidebar-item.focused').boundingBox();
+    assert.ok(box.y >= 0 && box.y + box.height <= 1080);
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await focused(page), 'sidebar-0-0');
+  }, { language, scale: 1.25 });
+}
 
 await test('creator follow completes after menu closes',async({page,calls})=>{
  await ready(page);await page.locator('.video-card').first().hover();
@@ -1181,9 +1307,40 @@ await test('settings font rows follow visual order in both directions', async ({
     assert.equal(await label(), order[i], 'Up reverses the same setting order');
   }
 });
+async function openDanmakuSettings(page) {
+  await ready(page);
+  await page.waitForTimeout(400);
+  await page.locator('.sidebar-item').filter({hasText:'设置'}).click();
+  await page.locator('.settings-row').filter({hasText:'弹幕设置'}).click();
+  await page.locator('.dm-settings').waitFor();
+}
+await test('issue 73 danmaku merge is opt-in, updates the preview and survives reload', async ({page}) => {
+  const toggle = page.locator('.dm-setting-row').filter({hasText:'合并重复弹幕'});
+  const preview = page.locator('.dm-preview .danmaku-item');
+  const merged = preview.filter({hasText:/高能弹幕 ×([2-9]|[1-9]\d+)$/});
+  await openDanmakuSettings(page);
+  assert.equal(await toggle.locator('strong').innerText(), '关');
+  await preview.nth(3).waitFor();
+  assert.equal(await preview.filter({hasText:/×\d+/}).count(), 0);
+  const rows = page.locator('.dm-setting-row');
+  for (let i = await rows.count(); i && !(await toggle.evaluate(el => el.classList.contains('selected'))); i--) {
+    await page.keyboard.press('ArrowDown');
+  }
+  await page.keyboard.press('Enter');
+  await merged.first().waitFor();
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.bili_settings).danmakuMerge), true);
+  await page.screenshot({path:output+'/issue73-danmaku-merge.png'});
+  await page.reload();
+  await openDanmakuSettings(page);
+  assert.equal(await toggle.locator('strong').innerText(), '开');
+  await merged.first().waitFor();
+  await toggle.click();
+  await preview.nth(3).waitFor();
+  assert.equal(await preview.filter({hasText:/×\d+/}).count(), 0);
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.bili_settings).danmakuMerge), false);
+});
 await test('issue 66 all danmaku option steps save and survive reload', async ({page})=>{
- const open=async()=>{await ready(page);await page.waitForTimeout(400);await page.locator('.sidebar-item').filter({hasText:'设置'}).click();await page.locator('.settings-row').filter({hasText:'弹幕设置'}).click();await page.locator('.dm-settings').waitFor();};
- await open();
+ await openDanmakuSettings(page);
  const fields=[['弹幕字号','danmakuScale',[.8,1,1.3,1.6]],['弹幕不透明度','danmakuOpacity',[.25,.5,.75,1]],['弹幕粗细','danmakuWeight',[400,600,700]],['弹幕描边','danmakuOutline',[0,1,2]],['弹幕显示区域','danmakuArea',[.25,.5,.75,1]],['弹幕密度','danmakuDensity',[12,24,48]],['弹幕速度','danmakuSpeed',[.75,1,1.5]]];
  const expected={};
  for(const [label,key,values] of fields){
@@ -1197,16 +1354,13 @@ await test('issue 66 all danmaku option steps save and survive reload', async ({
   for(const value of [false,true]){await page.locator('.dm-setting-row').filter({hasText:label}).click();assert.equal(await page.evaluate(key=>JSON.parse(localStorage.bili_settings)[key],key),value);}
   expected[key]=true;
  }
- await page.reload();await open();
+ await page.reload();await openDanmakuSettings(page);
  const saved=await page.evaluate(()=>JSON.parse(localStorage.bili_settings));for(const [key,value] of Object.entries(expected))assert.equal(saved[key],value);
  for(const [label,,values] of fields){await page.locator('.dm-setting-row').filter({hasText:label}).click();assert.match(await page.locator('.dm-choice button').nth(values.length-1).innerText(),/✓/);await page.keyboard.press('Escape');}
  await page.screenshot({path:output+'/issue66-all-options.png'});
 });
 await test('danmaku settings remote navigation saves, cancels and restores focus', async ({ page }) => {
-  await ready(page); await page.waitForTimeout(400);
-  await page.locator('.sidebar-item').filter({hasText:'设置'}).click();
-  await page.locator('.settings-row').filter({hasText:'弹幕设置'}).click();
-  await page.locator('.dm-settings').waitFor();
+  await openDanmakuSettings(page);
   await page.keyboard.press('Enter');
   await page.locator('.dm-choice').waitFor();
   await page.keyboard.press('ArrowDown'); await page.keyboard.press('Enter');

@@ -649,6 +649,12 @@ export async function getRecommend(freshType, ps) {
   });
 }
 
+export function getPartitionFeed(rid, page) {
+  return apiFetch('/x/web-interface/region/feed/rcmd', {
+    from_region: rid, display_id: page, request_cnt: 15, device: 'web', plat: 30,
+  });
+}
+
 export async function getRanking(rid, type) {
   return wbiFetch('/x/web-interface/ranking/v2', { rid: rid || 0, type: type || 'all' });
 }

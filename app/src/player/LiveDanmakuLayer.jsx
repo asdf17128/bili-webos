@@ -1,16 +1,23 @@
 import React, { useRef, useEffect, useImperativeHandle, forwardRef } from 'react';
 import { appendDanmaku, normalizeDanmaku } from './danmakuSettings';
+import { useDanmakuMerge } from './danmakuMerge';
 
 export default forwardRef(function LiveDanmakuLayer({ enabled, settings = {} }, ref) {
   const containerRef = useRef(null);
   const lanes = useRef([]);
-  const signature = JSON.stringify(normalizeDanmaku(settings));
-  const clear = () => { lanes.current = []; if (containerRef.current) containerRef.current.textContent = ''; };
+  const options = normalizeDanmaku(settings);
+  const signature = JSON.stringify(options);
+  const merger = useDanmakuMerge(enabled && options.danmakuMerge);
+  const clear = () => {
+    merger?.clear();
+    lanes.current = [];
+    if (containerRef.current) containerRef.current.textContent = '';
+  };
   useEffect(clear, [enabled, signature]);
   useImperativeHandle(ref, () => ({
     push(text) {
       if (enabled && containerRef.current && text) appendDanmaku(containerRef.current, lanes.current,
-        { mode: 1 }, text, Date.now() / 1000, settings);
+        { mode: 1 }, text, Date.now() / 1000, options, merger);
     },
     clear,
   }), [enabled, signature]);

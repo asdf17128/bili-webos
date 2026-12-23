@@ -8,6 +8,11 @@
 
 This log collects the release history previously included in the README. For earlier versions, see GitHub Releases. Unreleased entries describe the test branch, not the published package.
 
+## 未发布 / Unreleased
+
+- **侧栏分区**　在「设置 → 侧栏分区 → 编辑」里，按 OK 在「不展示」和「展示」两栏间移动分区。在「展示」栏按 → 进入排序，按 ↑ ↓ 移动，按 OK 完成。选择「保存」后生效。可从 31 个分区中自由选择，也可以全部隐藏或恢复默认的六个。
+- **合并重复弹幕**　在「设置 → 弹幕设置」中开启，默认关闭。3 秒内出现第二条相同弹幕时，第一条在原行水平居中停留 5 秒。后续相同弹幕到达时，次数从 ×2 逐步增加。支持视频、番剧和直播。
+
 ## v2.8.0 — 2026-12-12
 
 - 搜索后切去其他栏目再回来，保留关键词、分类、排序、已加载的结果和当前卡片。UP 主投稿页也能接着浏览。切换账号或重启应用后重新开始。

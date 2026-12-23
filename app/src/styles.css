@@ -380,6 +380,24 @@ html, body, #root {
   animation: danmaku-scroll linear forwards;
 }
 .danmaku-paused .danmaku-item { animation-play-state: paused; }
+.danmaku-item.danmaku-merged {
+  display: flex; width: max-content; max-width: 1880px; left: 50%; transform: translateX(-50%);
+  animation-name: danmaku-merged-stay; will-change: auto;
+}
+.danmaku-merged-text { overflow: hidden; text-overflow: ellipsis; }
+.danmaku-count { flex: 0 0 auto; white-space: pre; font-variant-numeric: tabular-nums; transform-origin: left center; }
+@keyframes danmaku-merged-stay {
+  0%, 90% { opacity: var(--dm-opacity, 1); }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .danmaku-count.incoming { animation: danmaku-count-in 180ms ease-out; animation-play-state: inherit; }
+}
+@keyframes danmaku-count-in {
+  from { transform: translateX(.5em) scale(.95); opacity: .65; }
+  55% { transform: translateY(-.06em) scale(1.06); }
+  to { transform: none; opacity: 1; }
+}
 @keyframes danmaku-scroll {
   from { transform: translateX(1920px); }
   to { transform: translateX(-100%); }

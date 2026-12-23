@@ -16,7 +16,8 @@ export const storage = {
   set(key, value) {
     try {
       localStorage.setItem(PREFIX + key, JSON.stringify(value));
-    } catch { /* ignore quota errors on TV */ }
+      return true;
+    } catch { return false; /* quota errors on TV */ }
   },
 
   remove(key) {
@@ -95,7 +96,7 @@ export const storage = {
   },
 
   setSettings(settings) {
-    this.set('settings', settings);
+    return this.set('settings', settings);
   },
 
   // Local watch-progress map (bvid → [seconds, duration, ts, cid?, account?]) so EVERY list's

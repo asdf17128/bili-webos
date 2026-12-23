@@ -1,6 +1,6 @@
 import { membership } from './utils/membership';
 import MembershipBadge from './components/MembershipBadge';
-import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
 import { initKeyboardNav, setFocus, onFocusChange, getCurrentFocusId, focusFirstContent, setLastSidebarFocus, isPointerFocus, isHoverDriven, setContentContext, cancelContentFocus, resetContentMemory } from './hooks/useFocus';
 import { castAck, castSubscribe, castGetStatus, getNavInfo, pingVersionAsset, logout } from './api/client';
 import { thumbUrl } from './utils/thumb';
@@ -8,6 +8,7 @@ import { pgcIdentity } from './utils/pgcIdentity';
 import { normalizePlay, playAt } from './player/playIntent';
 import { createPlaybackNavigation, recordAdjacentTransition } from './player/adjacentVideo';
 import { storage } from './utils/storage';
+import { PARTITIONS, normalizePartitionIds } from './utils/sidebarPartitions';
 import { markAfterPaint } from './utils/perf';
 import { perfFlag, canPrefetch } from './utils/perfFlags';
 import SidebarItem from './components/SidebarItem';
@@ -32,46 +33,25 @@ import { t, getLocale } from './i18n';
 const PlayerPage = lazy(() => import('./player/PlayerPage'));
 const LivePlayerPage = lazy(() => import('./player/LivePlayerPage'));
 
-// The 6 pulled-out partitions, each its own sidebar entry (replaces the single
-// "分区" tab, which used a RANDOM old rid per fetch → mixed unrelated partitions
-// AND showed the FROZEN pre-2024-reform ranking, all ~2025-03 videos). rid here
-// is B站's NEW partition id (pid_v2) — ranking/v2 on these returns the current
-// hot ranking (~top 100). Easily swappable.
-const PARTITIONS = [
-  { key: 'p-1008', label: () => t('游戏'), icon: 'game', rid: 1008 },
-  { key: 'p-1005', label: () => t('动画'), icon: 'tv', rid: 1005 },
-  { key: 'p-1003', label: () => t('音乐'), icon: 'music', rid: 1003 },
-  { key: 'p-1010', label: () => t('知识'), icon: 'book', rid: 1010 },
-  { key: 'p-1002', label: () => t('娱乐'), icon: 'smile', rid: 1002 },
-  { key: 'p-1007', label: () => t('鬼畜'), icon: 'remix', rid: 1007 },
-];
-
-// Sidebar: main feeds · [divider] partitions · [divider] utilities — regular
-// partitions grouped apart from the rest (owner).
-// 搜索置顶(像 YouTube),但默认落地页仍是推荐;Back 回到推荐按钮(不落搜索)。
-const NAV_ITEMS = [
-  { key: 'search', label: () => t('搜索'), icon: 'search' },
-  { key: 'recommend', label: () => t('推荐'), icon: 'home', dividerBefore: true },
-  { key: 'hot', label: () => t('热门'), icon: 'hot' },
-  { key: 'live', label: () => t('直播'), icon: 'live' },
-  { key: 'follow', label: () => t('关注'), icon: 'follow' },
-  { key: 'favorites', label: () => t('收藏'), icon: 'star' },
-  ...PARTITIONS.map((p, i) => (i === 0 ? { ...p, dividerBefore: true } : p)),
-  { key: 'settings', label: () => t('我的'), icon: 'history', dividerBefore: true },
-  { key: 'config', label: () => t('设置'), icon: 'settings' },
-];
-
-const PARTITION_KEYS = PARTITIONS.reduce((m, p) => { m[p.key] = p.rid; return m; }, {});
-
-// The sidebar cell id for a page key (partition keys are in NAV_ITEMS too).
-// Unknown keys fall back to the 推荐 button — the home target for Back.
-function sidebarIdForPage(key) {
-  let i = NAV_ITEMS.findIndex(n => n.key === key);
-  if (i < 0) i = NAV_ITEMS.findIndex(n => n.key === 'recommend');
-  return `sidebar-${i}-0`;
+// Preserve p-<rid> as the cache/focus key even when a channel changes position.
+function buildNavigation(ids) {
+  const channels = ids.map((rid, i) => ({
+    ...PARTITIONS.find(p => p.rid === rid), key: 'p-' + rid, dividerBefore: i === 0,
+  }));
+  return [
+    { key: 'search', label: '搜索', icon: 'search' },
+    { key: 'recommend', label: '推荐', icon: 'home', dividerBefore: true },
+    { key: 'hot', label: '热门', icon: 'hot' },
+    { key: 'live', label: '直播', icon: 'live' },
+    { key: 'follow', label: '关注', icon: 'follow' },
+    { key: 'favorites', label: '收藏', icon: 'star' },
+    ...channels,
+    { key: 'settings', label: '我的', icon: 'history', dividerBefore: true },
+    { key: 'config', label: '设置', icon: 'settings' },
+  ];
 }
 
-function Sidebar({ activePage, onPreview, onSelect, user }) {
+function Sidebar({ items, activePage, onPreview, onSelect, user }) {
   const railRef = useRef(null);
   useEffect(() => onFocusChange(fid => {
     const rail = railRef.current, expanded = !!fid?.startsWith('sidebar-');
@@ -94,10 +74,10 @@ function Sidebar({ activePage, onPreview, onSelect, user }) {
       const match = fid.match(/^sidebar-(\d+)-/);
       if (!match) return;
       const idx = parseInt(match[1]);
-      if (idx < NAV_ITEMS.length) previewTimer = setTimeout(() => onPreview(NAV_ITEMS[idx].key), 180);
+      if (idx < items.length) previewTimer = setTimeout(() => onPreview(items[idx].key), 180);
     });
     return () => { clearTimeout(previewTimer); unsubscribe(); };
-  }, [onPreview]);
+  }, [onPreview, items]);
 
   return (
     <div className="sidebar" ref={railRef} data-expanded={String(!!getCurrentFocusId()?.startsWith('sidebar-'))}
@@ -108,13 +88,13 @@ function Sidebar({ activePage, onPreview, onSelect, user }) {
       </div>
 
       <nav className="sidebar-nav" aria-label={t('导航')}>
-      {NAV_ITEMS.map((item, i) => (
+      {items.map((item, i) => (
         <React.Fragment key={item.key}>
           {item.dividerBefore && <div className="sidebar-divider" />}
           <SidebarItem
             id={`sidebar-${i}-0`}
             row={i}
-            label={item.label()}
+            label={t(item.label)}
             icon={item.icon}
             active={activePage === item.key}
             onSelect={() => onSelect(item.key)}
@@ -143,6 +123,19 @@ function Sidebar({ activePage, onPreview, onSelect, user }) {
 export default function App() {
   const searchBack = useRef(null);
   const [page, setPage] = useState('recommend');
+  const [partitionIds, setPartitionIds] = useState(() => normalizePartitionIds(storage.getSettings().sidebarPartitions));
+  const items = useMemo(() => buildNavigation(partitionIds), [partitionIds]);
+  const current = items.find(item => item.key === page);
+  const sidebarIdForPage = useCallback(key => {
+    const index = items.findIndex(item => item.key === key);
+    return `sidebar-${index < 0 ? items.findIndex(item => item.key === 'recommend') : index}-0`;
+  }, [items]);
+
+  // Changing the number of channels also moves the Settings row. Keep Left
+  // and Back pointed at the page the viewer is editing, even after hiding all.
+  useLayoutEffect(() => {
+    if (page === 'config') setLastSidebarFocus(sidebarIdForPage('config'));
+  }, [sidebarIdForPage, page]);
   const [user, setUser] = useState(null);
   const [loggedIn, setLoggedIn] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -317,7 +310,7 @@ export default function App() {
     };
     window.addEventListener('tv-back', handleBack);
     return () => window.removeEventListener('tv-back', handleBack);
-  }, [playerVideo, liveRoom, showLogin, page]);
+  }, [playerVideo, liveRoom, showLogin, page, sidebarIdForPage]);
 
   const applyProfile = useCallback(data => {
     setUser({ mid: data.mid, uname: data.uname, face: data.face, membership: membership(data) });
@@ -500,11 +493,11 @@ export default function App() {
   useEffect(() => {
     const enter = (event) => {
       const index = Number((event.detail || '').split('-')[1]);
-      if (NAV_ITEMS[index]) selectPage(NAV_ITEMS[index].key, false);
+      if (items[index]) selectPage(items[index].key, false);
     };
     window.addEventListener('tv-enter-content', enter);
     return () => window.removeEventListener('tv-enter-content', enter);
-  }, [selectPage]);
+  }, [selectPage, items]);
 
   const showToastMsg = useCallback((msg) => {
     setToast(msg);
@@ -515,19 +508,23 @@ export default function App() {
   return (
     <>
       <div className="app-container" data-language={getLocale()} style={{ display: (playerVideo || liveRoom) ? 'none' : 'flex' }}>
-        <Sidebar activePage={page} onPreview={previewPage} onSelect={selectPage} user={user} />
+        <Sidebar items={items} activePage={page} onPreview={previewPage} onSelect={selectPage} user={user} />
         <div className="main-content" key={loggedIn ? 'member' : 'guest'}>
-          {['recommend', 'hot', 'live', 'follow'].includes(page) || PARTITION_KEYS[page] != null ? (
+          {['recommend', 'hot', 'live', 'follow'].includes(page) || current?.rid != null ? (
             page === 'follow' && !loggedIn ? <PageState title={t('关注的精彩，登录后继续')} description={t('扫码登录，同步你的关注与收藏')} action={t('扫码登录')} onAction={() => setShowLogin(true)} /> :
             <HomePage key={`${page}:${refreshKey}`} onPlayVideo={handlePlayVideo} refreshKey={refreshKey}
-              mode={PARTITION_KEYS[page] != null ? 'partition' : page} rid={PARTITION_KEYS[page]}
-              title={NAV_ITEMS.find(n => n.key === page)?.label()} />
+              mode={current?.rid != null ? 'partition' : page} rid={current?.rid}
+              title={t(current.label)} />
           ) : null}
           <SearchPage key={user?.mid || 'guest'} active={page === 'search'} onPlayVideo={handlePlayVideo} backRef={searchBack} />
           {page === 'favorites' && (loggedIn ? <FavoritesPage userMid={user?.mid} onPlayVideo={handlePlayVideo} /> :
             <PageState title={t('收藏的好内容，在电视上看')} description={t('扫码登录，同步你的关注与收藏')} action={t('扫码登录')} onAction={() => setShowLogin(true)} />)}
           {page === 'settings' && <SettingsPage user={user} onPlayVideo={handlePlayVideo} onRequestLogin={() => setShowLogin(true)} />}
-          {page === 'config' && <ConfigPage onLogout={handleLogout} user={user} loggingOut={loggingOut} />}
+          {page === 'config' && <ConfigPage onLogout={handleLogout} user={user} loggingOut={loggingOut}
+            partitionIds={partitionIds} onPartitionsSaved={ids => {
+              setPartitionIds(ids);
+              showToastMsg(t('侧栏分区已保存'));
+            }} />}
         </div>
         {toast && <div className="toast" role="status">{toast}</div>}
       </div>

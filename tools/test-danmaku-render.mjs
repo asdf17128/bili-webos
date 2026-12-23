@@ -148,6 +148,60 @@ await test('segment boundary updates preserve active nodes and stable IDs',async
  assert.equal((await page.locator('.danmaku-item').allTextContents()).filter(x=>x==='keep me').length,1);
  await page.evaluate(()=>window.__draw({preserveOnAppend:false,enabled:false}));
 });
+await test('issue 73 counts only arrived duplicates in place across segments, and resets on seek', async () => {
+ const items = page.locator('.danmaku-item').filter({hasText:'2333'});
+ const times = [359.7, 359.95, 360.2];
+ const burst = Array.from({length:42}, (_, i) => ({id:'burst-'+i, time:times[i] ?? 360.4, text:'2333'}));
+ const later = {id:'later', time:420, text:'2333'};
+ const draw = patch => page.evaluate(props => window.__draw(props), patch);
+ await draw({enabled:true, preserveOnAppend:true, currentTime:359.7, settings:{danmakuMerge:true}, danmakus:burst.slice(0,2)});
+ // The second comment is inside the usual 300 ms lookahead but has not arrived yet.
+ assert.deepEqual(await items.allTextContents(), ['2333']);
+ const original = await items.elementHandle();
+ const track = await original.evaluate(el => el.style.top);
+ let pinnedAt;
+ const checkCount = async n => {
+  await page.waitForFunction(({item,n}) => item.isConnected && item.textContent === '2333 ×'+n, {item:original,n}, {timeout:5000});
+  assert.equal(await items.count(), 1);
+  const pin = await original.evaluate(async el => {
+   const animation = el.getAnimations().find(a => a.animationName === 'danmaku-merged-stay');
+   await animation?.ready;
+   const rect = el.getBoundingClientRect(), area = el.parentNode.getBoundingClientRect();
+   return {start:animation?.startTime, offset:(rect.left+rect.right-area.left-area.right)/2, track:el.style.top};
+  });
+  assert.equal(pin.track, track, 'stay on the original lane');
+  assert.ok(Math.abs(pin.offset) <= 1, 'the merged message must be horizontally centered');
+  assert.ok(Number.isFinite(pin.start));
+  pinnedAt ??= pin.start;
+  assert.equal(pin.start, pinnedAt, 'the pinned message does not restart as the count grows');
+ };
+ await draw({currentTime:359.95});
+ await checkCount(2);
+ await draw({currentTime:360.2, danmakus:[...burst,later]});
+ await checkCount(3);
+
+ // When several messages arrive on the same media tick, the count must visibly grow.
+ const changes = await original.evaluateHandle(el => {
+  const steps = [];
+  const observer = new MutationObserver(() => steps.push(Number(el.textContent.split('×')[1])));
+  observer.observe(el, {subtree:true, childList:true, characterData:true});
+  return {steps,observer};
+ });
+ await draw({currentTime:360.4});
+ await checkCount(42);
+ const steps = await changes.evaluate(({steps,observer}) => { observer.disconnect(); return steps; });
+ assert.ok(steps.some(n => n > 3 && n < 42), 'burst cannot jump directly from ×3 to ×42');
+ await draw({currentTime:360.5});
+ assert.deepEqual(await items.allTextContents(), ['2333 ×42']);
+ await page.screenshot({path:output+'/issue73-danmaku-centered.png'});
+ await draw({currentTime:420});
+ assert.deepEqual(await items.allTextContents(), ['2333']);
+ await draw({currentTime:359.7});
+ assert.deepEqual(await items.allTextContents(), ['2333']);
+ await draw({settings:{danmakuMerge:false}, currentTime:359.95, danmakus:burst.slice(0,2)});
+ assert.deepEqual(await items.allTextContents(), ['2333','2333']);
+ await draw({preserveOnAppend:false, enabled:false});
+});
 await test('density adjusts safe lane geometry and measurement cache stays bounded',async()=>{
  const result=await page.evaluate(async()=>{
   const m=await import('/src/player/danmakuSettings.js');

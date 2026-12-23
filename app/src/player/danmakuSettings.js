@@ -8,6 +8,7 @@ export const DANMAKU_FIELDS = [
   ['danmakuDensity', '弹幕密度', [12, 24, 48], ['稀疏', '标准', '密集'], 24],
   ['danmakuGap', '弹幕行间距', [8, 2], ['标准', '紧凑'], 8],
   ['danmakuSpeed', '弹幕速度', [0.75, 1, 1.5], ['慢', '标准', '快'], 1],
+  ['danmakuMerge', '合并重复弹幕', [false, true], ['关', '开'], false],
   ['danmakuScroll', '滚动弹幕', [false, true], ['关', '开'], true],
   ['danmakuTop', '顶部固定弹幕', [false, true], ['关', '开'], true],
   ['danmakuBottom', '底部固定弹幕', [false, true], ['关', '开'], true],
@@ -42,14 +43,19 @@ function measure(text, font) {
   measurements.set(key, width);
   return width;
 }
-export function appendDanmaku(container, lanes, dm, text, now, settings) {
+export function appendDanmaku(container, lanes, dm, text, now, settings, merger, countOnly = false) {
   const s = normalizeDanmaku(settings);
   const mode = dm.mode === undefined ? 1 : dm.mode;
   const moving = mode === 1 || mode === 2 || mode === 3 || mode === 6;
   if (!(moving ? s.danmakuScroll : mode === 5 ? s.danmakuTop : mode === 4 ? s.danmakuBottom : false)) return false;
   const color = /^#[0-9a-f]{6}$/i.test(dm.color || '') ? dm.color : '#ffffff';
   if (!s.danmakuColor && color.toLowerCase() !== '#ffffff') return false;
-  if (container.childElementCount >= s.danmakuDensity) return false;
+  // Match original messages (not translations or truncated labels) after
+  // filtering, but before the lane cap. A repeat needs no additional lane.
+  const key = dm.text ?? text;
+  const time = dm.time ?? now; // video time for VOD, arrival time for live
+  if (merger?.add(key, time, now)) return true;
+  if (countOnly || container.childElementCount >= s.danmakuDensity) return false;
   const height = danmakuLaneHeight(s);
   const count = Math.max(1, Math.floor((1020 * s.danmakuArea - 24) / height));
   // Clamp source sizes so huge/malformed comments cannot cover adjacent lanes.
@@ -59,14 +65,20 @@ export function appendDanmaku(container, lanes, dm, text, now, settings) {
   const velocity = 240 * s.danmakuSpeed;
   const duration = moving ? (1920 + width) / velocity : 4 / s.danmakuSpeed;
   const kind = moving ? (mode === 6 ? 'reverse' : 'scroll') : 'fixed';
+  // A scrolling comment may become centered when a duplicate arrives. Reuse
+  // its lane only once its media-time window has closed AND its trailing edge
+  // has passed the next comment's potential center footprint (including ×N).
+  const clearance = merger ? (960 + Math.min(1880, width + size * 5) / 2) / velocity : 0;
   let track = -1;
   for (let n = 0; n < count; n++) {
     const i = mode === 4 ? count - n - 1 : n;
     const lane = lanes[i];
-    if (!lane || lane.end <= now || (moving && lane.kind === kind && lane.free <= now)) { track = i; break; }
+    if (!lane || lane.end <= now || (moving && lane.kind === kind && lane.free + clearance <= now &&
+        (!merger || time > lane.mergeUntil))) { track = i; break; }
   }
   if (track < 0) return false;
   const prior = lanes[track];
+  if (merger && prior) prior.mergeUntil = -Infinity;
   lanes[track] = {kind, free: now + (width + 64) / velocity, end: Math.max(prior?.end || 0, now + duration)};
   const el = document.createElement('div');
   el.className = 'danmaku-item' + (moving ? (mode === 6 ? ' danmaku-reverse' : '') : ' danmaku-fixed');
@@ -82,5 +94,6 @@ export function appendDanmaku(container, lanes, dm, text, now, settings) {
   el.style.animationDuration = duration + 's';
   if (!moving) { el.style.maxWidth = '1880px'; el.style.overflow = 'hidden'; el.style.textOverflow = 'ellipsis'; }
   container.appendChild(el);
+  merger?.remember(key, time, el, lanes[track]);
   return true;
 }

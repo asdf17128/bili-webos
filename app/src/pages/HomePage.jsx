@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback, useLayoutEffect } from 'react';
-import { getPopular, getRecommend, getRanking, getFollowFeed, getLiveList } from '../api/client';
+import { getPopular, getRecommend, getRanking, getPartitionFeed, getFollowFeed, getLiveList } from '../api/client';
 import VideoGrid from '../components/VideoGrid';
 import PageState, { GridSkeleton, FocusButton } from '../components/PageState';
 import { onFocusChange, isHoverDriven, focusSidebar, resetContentMemory, focusFirstContent, getCurrentFocusId, setFocus } from '../hooks/useFocus';
 import { storage } from '../utils/storage';
+import { hasPartitionRanking, normalizePartitionFeed } from '../utils/sidebarPartitions';
 import { loadFollowedMids } from '../utils/follow';
 import { t } from '../i18n';
 import { markAfterPaint } from '../utils/perf';
@@ -45,12 +46,13 @@ async function fetchByMode(mode, pn, offset, rid) {
       roomid: item.roomid || item.room_id,
     })) };
   } else if (mode === 'partition') {
-    // Per-partition CURRENT hot ranking via B站's NEW partition id (pid_v2).
-    // The old region rankings are frozen at the 2024 reform (~2025-03 videos,
-    // owner: "都是去年的"); ranking/v2 on the new pid returns today's top ~100.
-    // Not paginated — load-more just no-ops via dedupe.
-    const res = checked(await getRanking(rid || 1008, 'all'));
-    return { items: res?.data?.list || [], hasMore: false };
+    if (hasPartitionRanking(rid)) {
+      const res = checked(await getRanking(rid, 'all'));
+      return { items: res?.data?.list || [], hasMore: false };
+    }
+    const res = await getPartitionFeed(rid, pn);
+    if (res?.code === 62013) return { items: [], hasMore: false };
+    return { items: normalizePartitionFeed(checked(res)?.data) };
   } else if (mode === 'follow') {
     const res = checked(await getFollowFeed(pn, offset));
     const items = (res?.data?.items || []).map(item => {

@@ -11,6 +11,14 @@ const SAMPLE = Array.from({ length: 80 }, (_, i) => ({ time: i * 0.2,
 
 const LIVE_FIELDS = DANMAKU_FIELDS.filter(([key]) => !['danmakuTop', 'danmakuBottom', 'danmakuColor', 'danmakuMask'].includes(key));
 const LIVE_SAMPLE = SAMPLE.map(dm => ({ ...dm, mode: 1, color: '#ffffff' }));
+// Let the first message scroll into view before the repeats arrive.
+const BURSTS = Array.from({ length: 4 * 16 }, (_, i) => ({
+  time: Math.floor(i / 16) * 4 + (i % 16 ? 0.75 + (i % 16) * 0.15 : 0),
+  text: t('高能弹幕'), mode: 1,
+}));
+const withBursts = sample => BURSTS.concat(sample).sort((a, b) => a.time - b.time);
+const MERGED_SAMPLE = withBursts(SAMPLE);
+const MERGED_LIVE_SAMPLE = withBursts(LIVE_SAMPLE);
 
 export default function DanmakuSettings({ onClose, onChange, maskStatus, live = false }) {
   const fields = live ? LIVE_FIELDS : DANMAKU_FIELDS;
@@ -20,7 +28,9 @@ export default function DanmakuSettings({ onClose, onChange, maskStatus, live = 
   const [time, setTime] = useState(0);
   const rowsRef = useRef(null);
   const field = fields[row];
+  const sample = settings.danmakuMerge ? (live ? MERGED_LIVE_SAMPLE : MERGED_SAMPLE) : (live ? LIVE_SAMPLE : SAMPLE);
   const save = (key, value) => {
+    if (key === 'danmakuMerge') setTime(0);
     const next = { ...settings, [key]: value };
     setSettings(next); storage.setSettings({ ...storage.getSettings(), ...next });
     onChange?.(next);
@@ -66,7 +76,7 @@ export default function DanmakuSettings({ onClose, onChange, maskStatus, live = 
           </button>)}
         </div>
         <aside><div className="dm-preview"><div className="dm-preview-stage">
-          <DanmakuLayer danmakus={live ? LIVE_SAMPLE : SAMPLE} currentTime={time} enabled settings={settings} fontScale={settings.danmakuScale} />
+          <DanmakuLayer danmakus={sample} currentTime={time} enabled settings={settings} fontScale={settings.danmakuScale} />
         </div></div><p>{t(onChange ? '调整后立即生效并自动保存。' : '调整后自动保存，下次播放生效。')}</p>
           {!live && <p>{t('人物遮罩仅部分视频提供；不支持时使用普通弹幕。')}</p>}
           {!live && onChange && settings.danmakuMask && <p role="status">{t({gap:'当前片段暂无人物遮罩',active:'人物遮罩已启用',loading:'正在加载人物遮罩',failed:'人物遮罩加载失败，已使用普通弹幕',unsupported:'当前设备不支持人物遮罩',unavailable:'当前视频未提供人物遮罩',off:'弹幕关闭时不加载人物遮罩'}[maskStatus] || '正在加载人物遮罩')}</p>}

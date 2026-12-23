@@ -3,6 +3,12 @@ import React from 'react';
 // One stroke, one optical size. Inline vectors stay crisp on every TV and avoid
 // platform-dependent emoji glyphs or an icon font download during startup.
 const paths = {
+  sidebar: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM10 3v18M6.5 8h.1M6.5 12h.1M6.5 16h.1',
+  check: 'M4 12l5 5L20 6',
+  undo: 'M9 5L3 11l6 6M3 11h11a6 6 0 0 1 6 6v2',
+  grip: 'M9 5v.5M15 5v.5M9 12v.5M15 12v.5M9 19v.5M15 19v.5',
+  plus: 'M5 12h14M12 5v14',
+  minus: 'M5 12h14',
   more: 'M5 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2M12 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2M19 11a1 1 0 1 0 0 2a1 1 0 1 0 0-2',
   search: 'M21 21l-5-5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
   home: 'M3 10l9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z',

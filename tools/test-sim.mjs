@@ -15,6 +15,7 @@
 //   node tools/dev-service.mjs &        # the real TV service, bridged
 //   (cd app && npm run dev) &           # vite on :5173
 //   node tools/test-sim.mjs             # exit 0 = pass
+//   SIM_LIVE_ROOM=<roomid> node tools/test-sim.mjs  # retest one specific stream
 import { chromium } from 'playwright';
 import { mkdir, writeFile } from 'node:fs/promises';
 
@@ -35,6 +36,13 @@ const serviceJson = async url => {
 // 连挂 4 条)。改成运行时挑一个"此刻真的在播"的房间;一个都挑不到就跳过直播段
 // 并 warn —— 没有直播源可测是环境事实,不该记成代码缺陷。
 async function pickLiveRoom() {
+  // A chosen room must actually play. Never silently substitute another
+  // room or treat a failed playback assertion as a skipped test.
+  if (process.env.SIM_LIVE_ROOM) {
+    const id = Number(process.env.SIM_LIVE_ROOM);
+    if (!Number.isSafeInteger(id) || id <= 0) throw new Error('Invalid SIM_LIVE_ROOM');
+    return { id, title: 'SIM_LIVE_ROOM' };
+  }
   const call = async (host, path) => {
     const r = await fetch('http://127.0.0.1:9528/luna/fetch', {
       method: 'POST',

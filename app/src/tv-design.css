@@ -145,6 +145,10 @@ button, input { font-family: inherit; }
 .settings-row-value { color: var(--tv-secondary); font-size: calc(20px * var(--ui-scale)); text-align: right; }
 .settings-row.focused { background: #30323a; border-color: var(--tv-focus); box-shadow: none; }
 .settings-row.focused .settings-row-value { color: var(--tv-text); }
+.settings-partitions .settings-row-value { display: flex; align-items: center; white-space: nowrap; }
+.settings-partitions .tv-icon { margin-right: 14px; }
+.settings-partitions-edit { margin-left: 24px; padding-left: 24px; border-left: 1px solid #51535c; color: var(--tv-text); }
+.settings-partitions.focused .settings-partitions-edit { color: var(--tv-accent); }
 .settings-row-danger.focused { border-color: #ff8b9c; background: #40272e; }
 .settings-switch.on { background: var(--tv-accent); }
 .settings-picker { max-height: 88%; overflow-y: auto; }

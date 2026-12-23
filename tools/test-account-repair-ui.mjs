@@ -267,7 +267,10 @@ async function test(name, fn, options = {}) {
 await test('feature presence: settings remote navigation reaches account repair', async f => {
   await settings(f);
   await f.page.locator('[data-focus-id="content-0-0"]').hover();
-  for (let i = 0; i < 13; i++) await f.page.keyboard.press('ArrowDown');
+  const rows = await f.page.locator('.config-options .settings-row').count();
+  for (let i = 0; i < rows && await f.page.evaluate(() => window.__focusState().current !== 'content-13-0'); i++) {
+    await f.page.keyboard.press('ArrowDown');
+  }
   assert.equal(await f.page.evaluate(() => window.__focusState().current), 'content-13-0');
   await f.page.keyboard.press('Enter'); await dialog(f.page).waitFor();
   for (const key of ['check', 'refresh', 'device', 'qr', 'close']) await action(f.page, f.labels[key]).waitFor();

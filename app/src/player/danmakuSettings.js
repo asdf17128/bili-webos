@@ -68,7 +68,7 @@ export function appendDanmaku(container, lanes, dm, text, now, settings, merger,
   // A scrolling comment may become centered when a duplicate arrives. Reuse
   // its lane only once its media-time window has closed AND its trailing edge
   // has passed the next comment's potential center footprint (including ×N).
-  const clearance = merger ? (960 + Math.min(1880, width + size * 5) / 2) / velocity : 0;
+  const clearance = merger ? (960 + Math.min(1880, width + size * 7) / 2) / velocity : 0;
   let track = -1;
   for (let n = 0; n < count; n++) {
     const i = mode === 4 ? count - n - 1 : n;

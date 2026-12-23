@@ -487,7 +487,12 @@ export function initKeyboardNav() {
       return null;
     };
     const targetRow = base.row + (dir === 'down' ? 1 : -1);
-    let next = targetRow < 0 ? null : findInRow(base.group, targetRow, base.col);
+    // A vertical neighbour can share the anchor's row (e.g. settings).
+    // Respect the same explicit navigation overrides as the D-pad.
+    const anchor = focusRegistry.get(`${base.group}-${base.row}-${base.col}`);
+    const override = anchor?.onNavigate?.(dir);
+    let next = override && focusRegistry.has(override) ? override
+      : targetRow < 0 ? null : findInRow(base.group, targetRow, base.col);
     if (!next) {
       // The ANCHOR is at a boundary (e.g. bottom row while load-more catches
       // up) but the FOCUS may not be — retry from the focused row so a notch

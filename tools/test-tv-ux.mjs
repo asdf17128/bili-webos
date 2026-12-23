@@ -99,6 +99,9 @@ async function fixture(options = {}) {
         cover: v.pic, author_name: v.owner.name, duration: 700,
         progress: i === 3 ? -1 : i === 4 ? 695 : 125 + i * 75,
       })) : [] };
+      if (calls.reorderHistory) body.data.list.unshift(body.data.list.splice(1,1)[0]);
+      if (calls.withoutFirst) body.data.list.shift();
+      if (calls.emptyHistory) body.data.list = [];
     }
     if (url.pathname.endsWith('/folder/created/list-all')) {
       if (options.folderError) return route.abort();
@@ -162,7 +165,7 @@ const partitionDialog = page => page.locator('.partition-editor');
 const openPartitions = async page => {
   await ready(page);
   await page.locator('.sidebar-item').last().click();
-  await page.locator('.config-layout-row .settings-row').last().click();
+  await page.locator('.settings-partitions').click();
   await partitionDialog(page).waitFor();
 };
 
@@ -172,19 +175,35 @@ await test('issue 74: remote toggles, sorts, saves, restores focus and the corre
   const press = async (...keys) => { for (const key of keys) await page.keyboard.press(key); };
   await press('Escape', 'ArrowUp', 'ArrowUp', 'ArrowRight');
   await page.waitForSelector('.config-page .settings-row.focused');
-  await press('ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowRight', 'Enter');
+  await press('ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'Enter');
   const panel = partitionDialog(page);
   await panel.waitFor();
   assert.equal(await panel.locator('.partition-list').count(), 2);
+  assert.equal(await panel.locator('.is-current .partition-name').innerText(), '游戏');
+  const current = () => panel.locator('[data-list="shown"] .partition-name').allTextContents();
+  assert.deepEqual(await current(), defaultNames);
+  assert.ok(await panel.locator('[data-list="hidden"] .partition-scroll').evaluate(el => el.scrollHeight <= el.clientHeight));
   await page.screenshot({ path: output + '/partitions.png' });
-  await press('ArrowDown', 'ArrowDown', 'Enter'); // Add Tech
-  await press('ArrowRight', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowRight');
-  await press('ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowUp', 'ArrowUp');
+  await press('Enter', 'ArrowDown');
+  assert.equal((await current())[1], '游戏');
+  await press('Escape');
+  assert.deepEqual(await current(), defaultNames, 'back during a move cancels just that move');
+  await press('Enter', 'ArrowRight');
+  assert.deepEqual(await current(), defaultNames.slice(1));
+  await press('ArrowLeft', 'Enter'); // Undo the hide.
+  assert.deepEqual(await current(), defaultNames);
+  await press('ArrowRight', 'ArrowRight', 'ArrowRight', 'Enter'); // Add Tech
+  assert.deepEqual(await current(), [...defaultNames, '科技数码']);
+  await press('ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'Enter', 'ArrowLeft'); // Return to the new item and pin.
   await page.screenshot({ path: output + '/partitions-sorting.png' });
   const names = ['科技数码', ...defaultNames];
-  assert.deepEqual(await panel.locator('.partition-list').last().locator('.partition-name').allTextContents(), names);
+  assert.deepEqual(await current(), names);
   assert.deepEqual(await sidebarNames(page), defaultNames, 'changes remain staged');
-  await press('Enter', 'ArrowUp', 'Enter'); // finish sorting, wrap to Save
+  await press('Enter', 'Escape');
+  assert.equal(await panel.locator('footer .is-current').innerText(),'保存');
+  await press('Escape');
+  assert.equal(await panel.locator('.is-current .partition-name').innerText(), '科技数码');
+  await press('Escape', 'Enter');
   await panel.waitFor({ state: 'detached' });
   assert.deepEqual(await sidebarNames(page), names);
   assert.equal(await focused(page), 'content-3-1');
@@ -208,6 +227,10 @@ await test('issue 74: pointer hides everything, cancels edits, saves empty, then
   const click = name => panel.getByRole('button', { name, exact: true }).click();
   await click('隐藏游戏');
   await page.keyboard.press('Backspace');
+  assert.equal(await panel.locator('footer .is-current').innerText(),'保存');
+  await click('取消');
+  await page.waitForTimeout(180);
+  assert.equal(await focused(page),'content-3-1');
   assert.deepEqual(await sidebarNames(page), defaultNames);
   await page.keyboard.press('Enter');
   for (const name of defaultNames) await click('隐藏' + name);
@@ -219,11 +242,74 @@ await test('issue 74: pointer hides everything, cancels edits, saves empty, then
   await openPartitions(page);
   assert.deepEqual(await sidebarNames(page), []);
   await click('恢复默认');
-  await click('上移音乐'); await click('下移音乐');
+  await panel.getByRole('button', { name:'移动音乐' }).hover();
+  await click('上移音乐');
+  assert.equal(await panel.locator('[data-list="shown"] .partition-name').nth(1).innerText(), '音乐');
+  await click('下移音乐');
   await click('保存');
   assert.deepEqual(await sidebarNames(page), defaultNames);
   assert.equal(await page.evaluate(() => JSON.parse(localStorage.bili_settings).gridCols), 4);
 }, { cols: 4, scale: 1.25 });
+
+await test('issue 74: drag to insert, rearrange, cancel or hide without extra clicks', async ({page}) => {
+  await openPartitions(page);
+  const dialog = partitionDialog(page);
+  const cell = id => dialog.locator('[data-partition-id="' + id + '"]');
+  const current = () => dialog.locator('[data-list="shown"] .partition-name').allTextContents();
+  const drag = async (from, to, offset, cancel = false) => {
+    const a = await cell(from).boundingBox(), b = await cell(to).boundingBox();
+    await page.mouse.move(a.x+90,a.y+36);
+    await page.mouse.down();
+    await page.mouse.move(b.x+90,b.y+offset,{steps:8});
+    await dialog.locator('.partition-ghost').waitFor();
+    if (cancel) await page.keyboard.press('Escape');
+    else if (from === 1012) await page.screenshot({path:output+'/partitions-drag.png'});
+    await page.mouse.up();
+    assert.equal(await dialog.locator('[data-sorting]').count(),0);
+  };
+  await drag(1012,1008,12);
+  assert.deepEqual(await current(), ['科技数码', ...defaultNames]);
+  await drag(1008,1003,64);
+  const order=['科技数码','动画','音乐','游戏','知识','娱乐','鬼畜'];
+  assert.deepEqual(await current(),order);
+  await drag(1008,1004,30,true);
+  assert.deepEqual(await current(),order);
+  await drag(1008,1004,30);
+  assert.deepEqual(await current(),order.filter(n => n!=='游戏'));
+  await dialog.getByRole('button',{name:'撤销'}).click();
+  assert.deepEqual(await current(),order);
+  await dialog.getByRole('button',{name:'保存'}).click();
+  assert.deepEqual(await sidebarNames(page),order);
+  // Allow layout and hover events on the newly uncovered settings row.
+  await page.waitForTimeout(180);
+  assert.equal(await focused(page),'content-3-1');
+  await page.locator('[data-focus-id="content-3-0"]').hover();
+  assert.equal(await focused(page),'content-3-0');
+});
+
+await test('issue 74: wheel reaches the editor, scrolls only the pointed list and returns to D-pad', async ({page}) => {
+  await ready(page);
+  await page.locator('.sidebar-item').last().click();
+  await page.waitForSelector('.config-page .settings-row.focused');
+  for (let n=0;n<3;n++) await page.keyboard.press('ArrowDown');
+  await page.locator('.settings-row.focused').hover();
+  await page.mouse.wheel(0,120);
+  await page.waitForSelector('.settings-partitions.focused');
+  await page.keyboard.press('Enter');
+  const dialog=partitionDialog(page);
+  await page.keyboard.press('ArrowRight');
+  for (let n=0;n<13;n++) await page.keyboard.press('Enter');
+  const list=dialog.locator('[data-list="shown"] .partition-scroll');
+  assert.ok(await list.evaluate(el=>el.scrollTop>0));
+  const box=await list.boundingBox();
+  await page.mouse.move(box.x+90,box.y+80);
+  await page.mouse.wheel(0,-1300);
+  await page.waitForFunction(()=>document.querySelector('[data-list="shown"] .partition-scroll').scrollTop===0);
+  await page.mouse.move(box.x+95,box.y+30);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await list.locator('.is-current .partition-name').innerText(),'动画');
+  assert.equal(await focused(page),'content-3-1');
+});
 
 await test('issue 74: non-ranked channel uses current paged feed and stops at end', async ({page,calls}) => {
   await openPartitions(page);
@@ -251,8 +337,16 @@ for (const language of ['zh', 'en', 'es']) {
       nodes.filter(el => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1).map(el => el.textContent));
     assert.deepEqual(clipped, []);
     await page.screenshot({path:output+'/partitions-'+language+'-large.png'});
+    await page.keyboard.press('ArrowRight');
     for (let i=0; i<25; i++) await page.keyboard.press('Enter');
-    assert.equal(await panel.locator('.partition-list').last().locator('.partition-name').count(), 31);
+    assert.equal(await panel.locator('[data-list="shown"] .partition-name').count(), 31);
+    const last = panel.locator('.is-current');
+    assert.equal(await last.locator('.partition-order').innerText(), '31');
+    const r = await last.boundingBox();
+    assert.ok(r.y + r.height < 930);
+    await page.keyboard.press('Enter'); await page.keyboard.press('ArrowLeft');
+    assert.equal(await last.locator('.partition-order').innerText(), '1');
+    await page.keyboard.press('Escape');
     const save = panel.locator('footer button').last();
     await page.evaluate(() => {
       window.realSet = Storage.prototype.setItem;
@@ -1157,6 +1251,30 @@ await test('design: resume shelf uses unfinished history and supports remote nav
   assert.equal(await focused(page), 'content-0-1');
   await page.screenshot({ path: `${output}/design-home.png` });
 }, { auth: true, resume: true, cols: 4 });
+await test('design: resume focus follows the video after a history refresh', async ({page,calls}) => {
+  await ready(page);
+  await page.locator('.resume-card').first().waitFor();
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await focused(page), 'content--1-1');
+  const refresh = () => page.evaluate(async () => (await import('/src/utils/storage.js')).storage.notifyProgressChange());
+  calls.reorderHistory = true;
+  await refresh();
+  await page.waitForFunction(() => document.querySelector('.resume-card')?.dataset.resumeAt === '200');
+  await page.waitForTimeout(400);
+  assert.equal(await focused(page), 'content--1-0');
+  assert.equal(await page.locator('.resume-card.focused').getAttribute('data-resume-at'), '200');
+  calls.withoutFirst = true;
+  await refresh();
+  await page.waitForFunction(() => document.querySelector('.resume-card')?.dataset.resumeAt === '125');
+  assert.equal(await focused(page), 'content--1-0');
+  calls.emptyHistory = true;
+  await refresh();
+  await page.waitForFunction(() => !document.querySelector('.resume-card'));
+  assert.equal(await focused(page), 'content-0-0');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await focused(page), 'content-0-1');
+}, { auth:true, resume:true });
 await test('design: resume and a two-column large-text feed share a safe viewport', async ({ page }) => {
   await ready(page); await page.locator('.resume-card').first().waitFor(); await page.waitForTimeout(400);
   const checkCard = async () => {
@@ -1297,7 +1415,7 @@ await test('settings font rows follow visual order in both directions', async ({
   await page.waitForTimeout(300); await page.keyboard.press('ArrowRight');
   await page.waitForSelector('.config-options .settings-row.focused');
   const label = () => page.locator('.config-options .settings-row.focused > span').first().innerText();
-  const order = ['弹幕', '看完移出稍后再看', '播放结束后', '每行视频', '弹幕设置', '字幕字号', '界面字号', 'CDN 线路'];
+  const order = ['弹幕', '看完移出稍后再看', '播放结束后', '每行视频', '侧栏分区', '弹幕设置', '字幕字号', '界面字号', 'CDN 线路'];
   for (let i = 0; i < order.length; i++) {
     assert.equal(await label(), order[i], 'Down follows the displayed setting order');
     if (i < order.length - 1) await page.keyboard.press('ArrowDown');
@@ -1392,7 +1510,7 @@ for(const language of ['zh','en','es']) {
  await test(`danmaku panel fits large text (${language})`,async({page})=>{
   await ready(page);await page.keyboard.press('Backspace');await page.keyboard.press('ArrowUp');await page.keyboard.press('ArrowUp');
   await page.waitForTimeout(300);await page.keyboard.press('ArrowRight');
-  for(let i=0;i<4;i++)await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');
+  for(let i=0;i<5;i++)await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');
   await page.locator('.dm-settings').waitFor();
   const sizes=await page.locator('.dm-setting-row').evaluateAll(es=>es.map(e=>({w:e.clientWidth,sw:e.scrollWidth})));
   assert.ok(sizes.every(e=>e.sw<=e.w),JSON.stringify(sizes));
@@ -1407,7 +1525,7 @@ await test('font pickers update their own setting and resume at the same row', a
   await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp');
   await page.waitForTimeout(300); await page.keyboard.press('ArrowRight');
   await page.waitForSelector('.config-options .settings-row.focused');
-  for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown');
+  for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowDown');
   for (const [name, key, value] of [ ['字幕字号', 'subtitleScale', 1.2], ['界面字号', 'uiScale', 1.12]]) {
     assert.equal(await page.locator('.settings-row.focused > span').first().innerText(), name);
     await page.keyboard.press('Enter'); await page.locator('.settings-picker').waitFor();
@@ -1452,7 +1570,7 @@ for (const cols of [2, 3, 4]) for (const [sizeIndex, scale] of [1, 1.12, 1.25].e
       await page.keyboard.press('Enter'); await page.locator('.settings-picker').waitFor({ state: 'detached' });
     };
     await choose(cols - 2);
-    for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown');
+    for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
     await choose(sizeIndex);
     const checkGrid = async selector => {
       await page.locator(`${selector} .video-card`).first().waitFor();

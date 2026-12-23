@@ -13,6 +13,8 @@ function holdAtCenter(group, now) {
   node.textContent = '';
   node.appendChild(label);
   node.style.setProperty('--dm-opacity', node.style.opacity);
+  // Fixed messages clip their own text. The label now owns the ellipsis.
+  node.style.overflow = 'visible';
   node.style.animationDuration = HOLD_SECONDS + 's';
   node.classList.add('danmaku-merged');
 }
@@ -25,6 +27,10 @@ function showCount(group) {
     group.node.appendChild(badge);
     group.badge = badge;
   }
+  // Level up on the displayed count, never on a queued burst. A rapid
+  // sequence shares the current pulse instead of flashing at 30 Hz.
+  if (group.shown >= 100) group.badge.classList.add('combo-100');
+  else if (group.shown >= 10) group.badge.classList.add('combo-10');
   group.badge.textContent = ' ×' + group.shown;
   group.badge.classList.add('incoming');
 }

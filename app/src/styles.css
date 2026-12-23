@@ -382,21 +382,46 @@ html, body, #root {
 .danmaku-paused .danmaku-item { animation-play-state: paused; }
 .danmaku-item.danmaku-merged {
   display: flex; width: max-content; max-width: 1880px; left: 50%; transform: translateX(-50%);
+  align-items: center; height: 1.25em;
   animation-name: danmaku-merged-stay; will-change: auto;
 }
-.danmaku-merged-text { overflow: hidden; text-overflow: ellipsis; }
-.danmaku-count { flex: 0 0 auto; white-space: pre; font-variant-numeric: tabular-nums; transform-origin: left center; }
+.danmaku-merged-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Keep the original line box. The counter carries the motion and color,
+   with a dark edge for bright footage and a warm lower edge for dark scenes. */
+.danmaku-count {
+  --combo-edge: #de7522;
+  position: relative; flex: 0 0 auto; margin: 0 .34em 0 .3em;
+  font: 900 1.23em/1 "Arial Black", Arial, sans-serif;
+  font-variant-numeric: tabular-nums; letter-spacing: -.025em;
+  color: #fff5be; -webkit-text-stroke: .025em currentColor;
+  text-shadow: 0 .065em var(--combo-edge), -.05em -.05em #241322, .05em -.05em #241322,
+    -.055em .07em #241322, .055em .07em #241322, 0 .12em .025em #241322;
+  transform: skewX(-11deg); transform-origin: 58% center;
+}
+.danmaku-count.combo-10 { color: #ffdf44; --combo-edge: #ec6413; font-size: 1.34em; }
+.danmaku-count.combo-100 { color: #ffac37; --combo-edge: #f0273e; font-size: 1.44em; }
+.danmaku-count.combo-10::before, .danmaku-count.combo-100::before,
+.danmaku-count.combo-10::after, .danmaku-count.combo-100::after {
+  content: ""; position: absolute; left: 100%; top: .12em;
+  width: .25em; height: .085em; border-radius: 50% .02em .02em 50%;
+  background: currentColor; transform: rotate(-54deg);
+}
+.danmaku-count.combo-10::after, .danmaku-count.combo-100::after {
+  top: .29em; margin-left: .1em; width: .21em;
+  background: var(--combo-edge); transform: rotate(-15deg);
+}
 @keyframes danmaku-merged-stay {
   0%, 90% { opacity: var(--dm-opacity, 1); }
   100% { opacity: 0; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .danmaku-count.incoming { animation: danmaku-count-in 180ms ease-out; animation-play-state: inherit; }
+  .danmaku-count.incoming { animation: danmaku-count-in 190ms ease-out; animation-play-state: inherit; }
 }
 @keyframes danmaku-count-in {
-  from { transform: translateX(.5em) scale(.95); opacity: .65; }
-  55% { transform: translateY(-.06em) scale(1.06); }
-  to { transform: none; opacity: 1; }
+  0% { transform: translateX(.09em) skewX(-11deg) scale(.96); }
+  24% { transform: translateY(-.035em) skewX(-13deg) scale(1.16, 1.12); }
+  66% { transform: skewX(-11deg) scale(.99, .96); }
+  100% { transform: skewX(-11deg); }
 }
 @keyframes danmaku-scroll {
   from { transform: translateX(1920px); }

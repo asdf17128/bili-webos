@@ -85,13 +85,26 @@ try {
   const goto = async row => {
     let s = await state();
     if (!s.focus?.startsWith('sidebar-')) await key('GoBack');
-    for (let i = 0; i < 18; i++) {
+    const count = await evaluate('document.querySelectorAll(".sidebar-item").length');
+    if (row < 0) row += count; // Settings and library follow the user's visible categories.
+    for (let i = 0; i < count; i++) {
       s = await state();
       if (s.focus === `sidebar-${row}-0`) break;
-      await key('ArrowDown');
+      const current = Number(/^sidebar-(\d+)-/.exec(s.focus)?.[1]);
+      assert.ok(Number.isInteger(current), 'sidebar has focus');
+      await key((row - current + count) % count <= count / 2 ? 'ArrowDown' : 'ArrowUp');
     }
+    assert.equal(s.focus, `sidebar-${row}-0`);
     await key('Enter');
     await wait(s=>s.focus?.startsWith('content-'));
+  };
+  const focusSetting = async id => {
+    const rows = await evaluate(`Array.from(document.querySelectorAll('.config-options .settings-row'), el => el.dataset.focusId)`);
+    const from = rows.indexOf((await state()).focus);
+    const target = rows.indexOf(id);
+    assert.ok(from >= 0 && target >= 0, 'settings rows present');
+    for (let i = 0; i < Math.abs(target - from); i++) await key(target > from ? 'ArrowDown' : 'ArrowUp');
+    assert.equal((await state()).focus, id, 'remote follows visible settings order');
   };
   const pick = async index => {
     await key('Enter');
@@ -102,12 +115,11 @@ try {
   try {
     await call('Page.reload'); await wait(s=>s.cards>5);
     for(const cols of [2,3,4]) {
-      await goto(13);
-      let row = Number((await state()).focus.split('-')[1]);
-      while(row>3){await key('ArrowUp');row--;}
-      while(row<3){await key('ArrowDown');row++;}
+      await goto(-1);
+      await focusSetting('content-3-0');
       await pick(cols-2);
-      for(let n=0;n<3;n++)await key('ArrowDown');
+      await focusSetting('content-3-1');
+      await focusSetting('content-6-0');
       await pick(2); // largest UI size
       await goto(1); await wait(s=>s.cards>5); await sleep(700);
       const metrics=await evaluate(`(() => {const g=document.querySelector('.video-grid'),c=g.querySelector('.video-card');return {columns:getComputedStyle(g).gridTemplateColumns.split(' ').length,title:parseFloat(getComputedStyle(c.querySelector('.video-card-title')).fontSize),meta:parseFloat(getComputedStyle(c.querySelector('.video-card-meta')).fontSize),settings:JSON.parse(localStorage.getItem('bili_settings'))};})()`);
@@ -118,7 +130,7 @@ try {
       await call('Page.reload');await wait(s=>s.cards>5);await sleep(400);
       const persisted=await evaluate(`({cols:getComputedStyle(document.querySelector('.video-grid')).gridTemplateColumns.split(' ').length,scale:document.documentElement.style.getPropertyValue('--ui-scale')})`);
       check(`${cols} columns and text size persist after reload`,persisted.cols===cols&&persisted.scale==='1.25',JSON.stringify(persisted));
-      await goto(12); await wait(s=>s.cards>5);
+      await goto(-2); await wait(s=>s.cards>5);
       for(let n=0;n<7;n++)await key('ArrowDown');
       await sleep(350);
       check(`${cols} columns library native scroll keeps the enlarged card visible`, await evaluate(`(() => {const e=document.querySelector('.library-page .video-card.focused');if(!e)return false;const b=e.getBoundingClientRect();return b.top>=0&&b.bottom<=innerHeight;})()`));

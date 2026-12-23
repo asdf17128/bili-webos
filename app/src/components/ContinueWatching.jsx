@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { getHistory } from '../api/client';
 import { storage } from '../utils/storage';
-import { useFocusable } from '../hooks/useFocus';
+import { getCurrentFocusId, setFocus, useFocusable } from '../hooks/useFocus';
 import { VideoCardView } from './VideoCard';
 import { t } from '../i18n';
 
@@ -10,6 +10,23 @@ let snapshot = null;
 export function useContinueWatching(enabled) {
   const account = storage.getAuth()?.DedeUserID || '';
   const [items, setItems] = useState(() => enabled && snapshot?.account === account ? snapshot.items : []);
+  // A progress update can reorder history while the player is closing.
+  // The old focus ID is unregistered when its card changes column. Follow
+  // the video after layout, without stealing a newer selection.
+  const previousItems = useRef(items);
+  const focusBeforeCommit = getCurrentFocusId();
+  useLayoutEffect(() => {
+    const before = previousItems.current;
+    previousItems.current = items;
+    if (!enabled || before === items || getCurrentFocusId() || !focusBeforeCommit?.startsWith('content--1-')) return;
+    const column = Number(focusBeforeCommit.slice('content--1-'.length));
+    const video = before[column];
+    if (!video) return;
+    const index = items.findIndex(item => item.bvid === video.bvid);
+    const next = index >= 0 ? index : Math.min(column, items.length - 1);
+    setFocus(next < 0 ? 'content-0-0' : 'content--1-' + next);
+  }, [enabled, items, focusBeforeCommit]);
+
   useEffect(() => {
     if (!enabled || !account) { setItems([]); return; }
     let alive = true, revision = 0;

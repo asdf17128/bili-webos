@@ -202,6 +202,72 @@ await test('issue 73 counts only arrived duplicates in place across segments, an
  assert.deepEqual(await items.allTextContents(), ['2333','2333']);
  await draw({preserveOnAppend:false, enabled:false});
 });
+await test('combo tiers emphasize only the counter and its animation leaves the message pinned', async () => {
+ const colors = [];
+ let previousRatio = 1.2;
+ const burst = Array.from({length:100}, (_,i) => ({text:'高能',time:i < 2 ? 0 : i < 10 ? .25 : .5}));
+ const draw = props => page.evaluate(p => window.__draw(p),props);
+ await page.evaluate(() => {
+  window.__dmHost.onanimationend = e => {
+   if (e.target.matches('.danmaku-count')) window.__endedCount = e.target;
+  };
+ });
+ try {
+  await draw({enabled:true,fontScale:1,currentTime:0,settings:{danmakuMerge:true,danmakuWeight:400},
+   danmakus:[{time:0,text:'普通',color:'#33ccff'},...burst]});
+  await page.waitForFunction(() => !!window.__endedCount, null, {timeout:3000});
+  for (const [time,n] of [[0,2],[.25,10],[.5,100]]) {
+   if (time) await draw({currentTime:time});
+   await page.waitForFunction(n => window.__endedCount.isConnected && window.__endedCount.textContent === ' ×'+n,n,{timeout:3000});
+   const style = await page.evaluate(() => {
+    const badge = window.__endedCount, value = getComputedStyle(badge);
+    const body = getComputedStyle(badge.parentNode.querySelector('.danmaku-merged-text'));
+    return {color:value.color,weight:value.fontWeight,ratio:parseFloat(value.fontSize)/parseFloat(body.fontSize)};
+   });
+   assert.equal(style.weight,'900');
+   assert.ok(style.ratio > previousRatio, 'counter should grow at ×'+n);
+   previousRatio = style.ratio;
+   colors.push(style.color);
+  }
+  assert.equal(new Set(colors).size,3,'distinct colors at ×2, ×10 and ×100');
+  const plain = page.locator('.danmaku-item').filter({hasText:'普通'});
+  assert.deepEqual(await plain.evaluate(el => {
+   const s = getComputedStyle(el);
+   return [el.textContent,s.fontSize,s.fontWeight,s.color,s.animationName];
+  }),['普通','28px','400','rgb(51, 204, 255)','danmaku-scroll']);
+ } finally {
+  await page.evaluate(() => { window.__dmHost.onanimationend = null; delete window.__endedCount; });
+  await draw({enabled:false});
+ }
+});
+await test('reduced motion keeps a large ×100 readable beside an ellipsized message', async () => {
+ await page.emulateMedia({reducedMotion:'reduce'});
+ try {
+  await page.evaluate(() => {
+   window.__dmHost.onanimationstart = e => {
+    if (e.target.matches('.danmaku-count')) window.__countMoved = true;
+   };
+   return window.__draw({enabled:true,fontScale:1.6,currentTime:0,settings:{danmakuMerge:true},
+    danmakus:Array.from({length:100},()=>({time:0,size:36,text:'超长弹幕'.repeat(50)}))});
+  });
+  await page.waitForFunction(() => window.__dmHost.querySelector('.danmaku-count')?.textContent === ' ×100',null,{timeout:4000});
+  const result = await page.evaluate(() => {
+   const host = window.__dmHost, badge = host.querySelector('.danmaku-count'), item = badge.parentNode;
+   const label = item.querySelector('.danmaku-merged-text'), area = item.parentNode.getBoundingClientRect();
+   const fits = [item,label,badge].every(el => {
+    const r = el.getBoundingClientRect();
+    return r.width>0 && r.left>=area.left && r.right<=area.right && r.top>=area.top && r.bottom<=area.bottom;
+   });
+   return {fits,clipped:label.scrollWidth>label.clientWidth && getComputedStyle(label).textOverflow==='ellipsis',
+    animation:getComputedStyle(badge).animationName,moved:!!window.__countMoved};
+  });
+  assert.deepEqual(result,{fits:true,clipped:true,animation:'none',moved:false});
+ } finally {
+  await page.evaluate(() => { window.__dmHost.onanimationstart = null; delete window.__countMoved; });
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.evaluate(() => window.__draw({enabled:false}));
+ }
+});
 await test('density adjusts safe lane geometry and measurement cache stays bounded',async()=>{
  const result=await page.evaluate(async()=>{
   const m=await import('/src/player/danmakuSettings.js');

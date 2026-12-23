@@ -205,7 +205,12 @@ for(const stage of ['body','batches','success'])await run('subtitle lifecycle ca
   assert.equal(await page.evaluate(()=>localStorage.getItem('bili_subtr:2:en')),null,'cancelled track must not write a complete cache');
  }else{
   await page.waitForFunction(()=>document.querySelector('.subtitle-text')?.textContent.startsWith('EN:稳定字幕'));
-  assert.equal(calls.translations,8);assert.ok(await page.evaluate(()=>localStorage.getItem('bili_subtr:2:en')));
+  // The first cue can render while the other translation batches are in flight.
+  await page.waitForFunction(()=>!!localStorage.getItem('bili_subtr:2:en'),null,{timeout:5000});
+  assert.equal(calls.translations,8);
+  const translated = await page.evaluate(()=>JSON.parse(localStorage.getItem('bili_subtr:2:en')).t);
+  assert.equal(translated.length,800);
+  assert.ok(translated.every((text,i)=>text==='EN:稳定字幕 '+i));
  }
 });
 function captureNativeSources() {
@@ -1135,8 +1140,10 @@ await run('Nerd setting is reachable by wheel when signed out','fonts',async pag
  // Wait for sidebar entry before navigating. Use the running app's focus
  // registry even when Vite has versioned the module URL after an edit.
  await page.locator('.settings-row.focused[data-focus-id="content-0-0"]').waitFor();
- for (let row = 0; row < 10; row++) await page.keyboard.press('ArrowDown');
- await page.locator('.settings-row.focused[data-focus-id="content-10-0"]').waitFor();
+ const rows = await page.locator('.config-options .settings-row').count();
+ const language = page.locator('.settings-row.focused[data-focus-id="content-10-0"]');
+ for (let row = 0; row < rows && !await language.count(); row++) await page.keyboard.press('ArrowDown');
+ assert.equal(await language.count(), 1, 'remote reaches language before scrolling to Nerd');
  await page.mouse.move(1000,500);await page.mouse.wheel(0,120);
  await page.waitForFunction(()=>document.querySelector('.settings-row.focused')?.textContent.includes('Nerd'));
 });

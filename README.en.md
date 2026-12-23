@@ -29,7 +29,7 @@ BiliTV is a free, open-source Bilibili client made for LG webOS TVs. Pick up the
 | **Pick up where you left off** | Continue watching from the home screen, or find a video in your watch history. Finished videos reopen from the beginning. Save something for later with a long press. |
 | **Browse without losing your place** | A slim sidebar opens when you need it. Return from the sidebar or player to the card you were browsing. |
 | **Make the screen yours** | Choose **2, 3 or 4 videos per row**. Adjust the interface, subtitle and danmaku text sizes separately. |
-| **Find your next favorite** | Recommendations, trending videos, followed creators, favorites and six category shortcuts. Search with trending topics, suggestions and recent searches. |
+| **Find your next favorite** | Choose sidebar shortcuts from 31 categories. Search videos, anime, films and TV, live rooms and creators. Switch sections and return to the same result. |
 | **Enjoy the whole video** | Up to **4K / 8K, HDR and Dolby Vision**, playback speed controls, chapter markers and thumbnail previews while seeking. |
 | **Stay part of the conversation** | Adjust danmaku size, area, opacity, line spacing, density and speed while watching. Read comments and replies alongside the video, or drop into a live stream with chat. Subtitles have separate settings. |
 
@@ -39,17 +39,15 @@ Use BiliTV in **English, Español or 中文**. English and Spanish interfaces al
 
 *Video quality and availability depend on the source, your Bilibili account, your TV and your region.*
 
-## What’s new in 2.8.0
+## What’s new in 2.9.0
 
-- Search videos, anime, films and TV, live rooms, and creators. Select a creator to browse their uploads.
-- Leave Search and come back to your query, filters, sort order, loaded pages and selected result. Switching accounts or restarting the app clears this position.
-- Video cards now share one layout across feeds, search, history, creator uploads and player recommendations.
-- Quality changes keep the current episode. Official single-file MP4 previews leave your full-episode progress intact.
-- Improved fallback to alternate media servers, QR sign-in retries and network diagnostics.
+- **Put your favorites first.** Open **Settings → Sidebar categories**. The left column shows your sidebar order. With the Magic Remote pointer, drag **Tech & gadgets** from the right to the top of the left column, then select **Save**.
+- **Use the directional pad.** Press **OK** on the left to pick up a category. Move it with ↑ ↓, press ← to put it first or → to hide it. Press **OK** to drop it. On the right, **OK** adds a category. After editing, press **Back** to jump to **Save**.
+- **Group identical comments.** Turn on **Settings → Danmaku settings → Merge repeated danmaku**. Repeated comments stay centered in their original row, with a count that grows from ×2 as more arrive. This option is off by default and works for videos, anime and live streams.
 
 Some older TVs still experience delayed controls during video playback. Investigation continues in [#34](https://github.com/asdf17128/bili-webos/issues/34).
 
-See the [full release notes](docs/releases/v2.8.0.md) and [changelog](CHANGELOG.md).
+See the [full release notes](docs/releases/v2.9.0.md) and [changelog](CHANGELOG.md).
 
 ## A closer look
 
@@ -99,7 +97,7 @@ Login information is stored on your TV and used to access your Bilibili account.
 
 [Report an issue](https://github.com/asdf17128/bili-webos/issues) · [Changelog](CHANGELOG.md) · [Development guide](docs/DEVELOPMENT.md) · [Test cases](docs/TESTCASES.md)
 
-See the [premium playback guide](docs/DOLBY_VISION.md) for quality and device limits, or the [home-network testing guide](docs/NETWORK-TESTING.md) for network troubleshooting. See the [changelog](CHANGELOG.md) and [2.8.0 validation report](docs/RELEASE-2.8.0.md) for release scope and verification limits. Some technical documents are in Chinese.
+See the [premium playback guide](docs/DOLBY_VISION.md) for quality and device limits, or the [home-network testing guide](docs/NETWORK-TESTING.md) for network troubleshooting. See the [changelog](CHANGELOG.md) and [2.9.0 validation report](docs/RELEASE-2.9.0.md) for release scope and verification limits. Some technical documents are in Chinese.
 
 [Premium badges and automatic quality](docs/MEMBER-EXPERIENCE.md) (Chinese documentation).
 

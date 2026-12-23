@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { storage } from '../utils/storage';
+import { PARTITIONS } from '../utils/sidebarPartitions';
 import { getPlaybackMode } from '../player/playbackMode';
-import { useFocusable, setCustomKeyHandler, setFocus } from '../hooks/useFocus';
+import { claimRemoteFocus, useFocusable, setCustomKeyHandler, setFocus } from '../hooks/useFocus';
 import { getLatestVersion } from '../api/client';
 import { APP_VERSION, BUILD_VERSION, compareVersions } from '../version';
 import DanmakuSettings from '../components/DanmakuSettings';
+import Icon from '../components/Icon';
 import PartitionEditor from '../components/PartitionEditor';
 import DiagPanel from '../components/DiagPanel';
 import { t, getLocale, setLanguage, availableLanguages } from '../i18n';
@@ -22,11 +24,22 @@ export default function ConfigPage({ onLogout, user, loggingOut = false, partiti
   const [updateMsg, setUpdateMsg] = useState('');
   const [hasUpdate, setHasUpdate] = useState(false);
   const checking = useRef(false);
+  const optionsRef = useRef(null);
   const [settings] = useState(() => storage.getSettings());
   const [gridCols, setGridCols] = useState(() => storage.getGridCols());
   const [editPartitions, setEditPartitions] = useState(false);
   const [showDanmakuSettings, setShowDanmakuSettings] = useState(false);
   const [cdnRoute, setCdnRoute] = useState(() => settings.cdnRoute || 'auto');
+
+  // useFocus already steps one row per wheel notch. A second, native scroll
+  // can move a different control under a stationary pointer and steal focus.
+  // Keep native wheel scrolling for the dialogs and the About text.
+  useEffect(() => {
+    const options = optionsRef.current;
+    const onWheel = e => { if (e.target.closest('.settings-row')) e.preventDefault(); };
+    options.addEventListener('wheel', onWheel, { passive: false });
+    return () => options.removeEventListener('wheel', onWheel);
+  }, []);
 
   const [nerdInfo, setNerdInfo] = useState(() => settings.nerdInfo === true);
   const { props: nerdProps } = useFocusable({
@@ -159,24 +172,30 @@ export default function ConfigPage({ onLogout, user, loggingOut = false, partiti
     }),
   });
 
-  // 每行视频数 — list picker.
+  // Keep the existing focus IDs and Right shortcut. Up/Down now visit
+  // Sidebar categories in the same order as the full-width settings rows.
   const { props: gridProps } = useFocusable({
     id: 'content-3-0', row: 3, col: 0, group: 'content',
+    onNavigate: direction => direction === 'down' ? 'content-3-1' : null,
     onSelect: () => openPicker(t('每行视频'), [2, 3, 4].map(n => ({ v: n, label: t('{n} 个', { n }) })), gridCols,
       (v) => { setGridCols(v); storage.setSettings({ ...storage.getSettings(), gridCols: v }); }),
   });
 
   const { props: partitionProps } = useFocusable({
     id: 'content-3-1', row: 3, col: 1, group: 'content',
+    onNavigate: direction => direction === 'up' ? 'content-3-0' : null,
     onSelect: () => setEditPartitions(true),
   });
   const closePartitions = () => {
+    // Keep the row under the closing button from claiming a stationary cursor.
+    claimRemoteFocus();
     setEditPartitions(false);
     setFocus('content-3-1');
   };
 
   const { props: danmakuScaleProps } = useFocusable({
     id: 'content-4-0', row: 4, col: 0, group: 'content',
+    onNavigate: direction => direction === 'up' ? 'content-3-1' : null,
     onSelect: () => setShowDanmakuSettings(true),
   });
 
@@ -280,7 +299,7 @@ export default function ConfigPage({ onLogout, user, loggingOut = false, partiti
   return (
     <div className="config-page">
       <header className="config-intro page-heading"><div className="page-eyebrow">PREFERENCES</div><h1>{t('设置')}</h1><p>{t('把观看体验，调成你喜欢的样子')}</p><div className="config-preview" aria-hidden="true"><span /><span /><span /><i /><i /><i /></div></header>
-      <div className="config-options"><h2 className="config-section-title">{t('播放与显示')}</h2>
+      <div className="config-options" ref={optionsRef}><h2 className="config-section-title">{t('播放与显示')}</h2>
 
       <div className="settings-row" {...danmakuProps}>
         <span>{t('弹幕')}</span>
@@ -303,15 +322,19 @@ export default function ConfigPage({ onLogout, user, loggingOut = false, partiti
         <span className="settings-row-value">{PLAYBACK_MODES.find(o => o.v === playbackMode).label}</span>
       </div>
 
-      <div className="config-layout-row">
-        <div className="settings-row" {...gridProps}>
-          <span>{t('每行视频')}</span>
-          <span className="settings-row-value">{t('{n} 个', { n: gridCols })}</span>
-        </div>
-        <div className="settings-row" {...partitionProps} role="button" aria-haspopup="dialog">
-          <span>{t('侧栏分区')}</span>
-          <span className="settings-row-value">{t('编辑')} ›</span>
-        </div>
+      <div className="settings-row" {...gridProps}>
+        <span>{t('每行视频')}</span>
+        <span className="settings-row-value">{t('{n} 个', { n: gridCols })}</span>
+      </div>
+
+      <div className="settings-row settings-partitions" {...partitionProps}
+        role="button" aria-haspopup="dialog" aria-expanded={editPartitions}>
+        <span>{t('侧栏分区')}</span>
+        <span className="settings-row-value">
+          {partitionIds.slice(0, 3).map(id => <Icon key={id} name={PARTITIONS.find(p => p.rid === id).icon} />)}
+          {t('已展示 {n} 个', { n: partitionIds.length })}
+          <span className="settings-partitions-edit">{t('编辑')} <span aria-hidden="true">›</span></span>
+        </span>
       </div>
 
       <div className="settings-row" {...danmakuScaleProps}>

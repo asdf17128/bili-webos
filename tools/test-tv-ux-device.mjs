@@ -56,17 +56,23 @@ try {
     if (settleMs) await sleep(settleMs);
   };
   const state = () => evaluate(`(() => {
-    const grid = document.querySelector('.video-grid');
+    const grid = document.querySelector('.browse-page .video-grid');
     const focus = document.querySelector('[data-focus-id].focused');
-    const card = document.querySelector('.video-card.focused');
+    const card = grid?.querySelector('.video-card.focused');
     const box = card && card.getBoundingClientRect();
-    const viewport = document.querySelector('.video-grid-viewport');
+    const viewport = grid?.closest('.video-grid-viewport');
     const vp = viewport && viewport.getBoundingClientRect();
     const v = document.querySelector('video');
     return { focus: focus && focus.getAttribute('data-focus-id'), scroll: grid && grid.style.transform,
-      cards: document.querySelectorAll('.video-card').length, modern: !!document.querySelector('.browse-header'),
+      cards: grid?.querySelectorAll('.video-card').length || 0, modern: !!document.querySelector('.browse-header'),
       visible: !!box && !!vp && box.top >= vp.top && box.bottom <= vp.bottom + 1,
-      video: v ? { t: v.currentTime, ready: v.readyState, paused: v.paused } : null,
+      video: v ? { t: v.currentTime, ready: v.readyState, paused: v.paused, ended: v.ended, width: v.videoWidth } : null,
+      fresh: !window.__uxBeforeReload && document.readyState === 'complete',
+      search: !!document.querySelector('.search-input') && document.querySelectorAll('.search-discovery .search-recs').length === 2,
+      config: !!document.querySelector('.config-intro') && !!document.querySelector('.config-options'),
+      primary: document.querySelector('.player-controls-vod:not(.hidden) .player-control.focused')?.dataset.control,
+      settingsAction: document.querySelector('.player-more-panel:not(.ctrl-popup) .player-more-action.focused')?.dataset.control,
+      endPanel: !!document.querySelector('.panel-tab-row') && !!document.querySelector('.related-card'),
       player: !!document.querySelector('.player-container, .player-placeholder'),
       redesigned: !!document.querySelector('.sidebar .tv-icon'),
       expanded: document.querySelector('.sidebar')?.dataset.expanded,
@@ -81,10 +87,21 @@ try {
   const shot = async name => { const image = await call('Page.captureScreenshot', { format: 'png' }); writeFileSync(`${output}/${name}.png`, Buffer.from(image.data, 'base64')); };
   const check = (name, condition, detail) => { results.push({ name, pass: !!condition, detail }); console.log(condition ? 'PASS' : 'FAIL', name, detail || ''); assert.ok(condition, name); };
 
+  // The primary strip wraps and may skip unavailable controls. Only press
+  // OK after verifying the actual action, never on a nearby account button.
+  const focusPrimary = async id => {
+    const count = await evaluate("document.querySelectorAll('.player-btns .player-control').length");
+    for (let n = 0; n < count; n++) {
+      if ((await state()).primary === id) return;
+      await key('ArrowRight');
+    }
+    throw new Error('Primary control unreachable: ' + id);
+  };
+  await evaluate('window.__uxBeforeReload = true');
   await call('Page.reload');
-  let current = await wait(s => s.modern && s.cards > 5);
+  let current = await wait(s => s.fresh && s.modern && s.cards > 5 && s.focus);
   if (current.focus?.startsWith('sidebar-')) await key('ArrowRight');
-  await wait(s => s.focus?.startsWith('content-0-'));
+  await wait(s => s.focus === 'content-0-0' && s.visible);
   await sleep(1200); await shot('tv-home');
   current = await state(); check('new TV build renders with visible focus', current.modern && current.visible, current.focus);
   check('gallery rail renders vector icons and collapses while browsing', current.redesigned && current.expanded === 'false');
@@ -95,10 +112,10 @@ try {
   current = await state(); check('Back to sidebar preserves exact scroll offset', current.scroll === before.scroll && current.focus?.startsWith('sidebar-'), `${before.scroll} -> ${current.scroll}`);
   check('expanded drawer does not move the content surface', current.expanded === 'true' && current.mainX === before.mainX);
   await shot('tv-drawer');
-  await key('ArrowRight'); current = await state();
+  await key('ArrowRight'); current = await wait(s => s.focus === before.focus && s.scroll === before.scroll);
   check('Right restores the exact card', current.focus === before.focus && current.scroll === before.scroll, current.focus);
   await key('GoBack'); await key('Enter');
-  current = await wait(s => s.focus === 'content-0-0' && s.scroll === 'translateY(0px)' && s.cards > 5);
+  current = await wait(s => s.focus === 'content-0-0' && s.visible && s.scroll === 'translateY(0px)' && s.cards > 5);
   check('OK explicitly refreshes and resets to row zero', true, current.focus);
   for (let i = 0; i < 10; i++) await key('ArrowDown');
   await sleep(600); current = await state();
@@ -142,24 +159,30 @@ try {
     await key(seekKey); await shot('tv-scrub');
     await key('ArrowUp'); await shot('tv-player');
     check('player uses the shared icon control shelf', await evaluate('document.querySelectorAll(".player-control .tv-icon").length > 3'));
-    const popup = async (name, pattern) => {
-      for (let i = 0; i < 14; i++) {
-        const label = await evaluate('document.querySelector(".player-btn.focused")?.textContent || ""');
-        if (pattern.test(label)) break;
-        await key('ArrowRight');
-      }
-      const origin = await evaluate('document.querySelector(".player-btn.focused")?.textContent');
-      assert.ok(pattern.test(origin || ''), `${name} control reachable`);
+    await focusPrimary('settings');
+    await key('Enter');
+    await wait(s => !!s.settingsAction, 5000);
+    const popup = async name => {
+      const actions = await evaluate("Array.from(document.querySelectorAll('.player-more-panel:not(.ctrl-popup) .player-more-action'), el => el.dataset.control)");
+      const start = actions.indexOf((await state()).settingsAction);
+      const target = actions.indexOf(name);
+      assert.ok(start >= 0 && target >= 0, name + ' available in playback settings');
+      for (let i = 0; i < Math.abs(target - start); i++) await key(target > start ? 'ArrowDown' : 'ArrowUp');
+      assert.equal((await state()).settingsAction, name, name + ' control reachable');
       await key('Enter');
-      check(`${name} popup opens on the selected option`, await evaluate('!!document.querySelector(".ctrl-popup .quality-option.focused.active")'));
-      await shot(`tv-${name}`);
+      check(name + ' popup opens on the selected option', await evaluate(`document.querySelectorAll('.ctrl-popup.${name}-popup .quality-option.focused.active[aria-pressed=true]').length === 1`));
+      await shot('tv-' + name);
       await key('GoBack');
-      check(`${name} Back closes only its popup and restores the control`, await evaluate(`!document.querySelector('.ctrl-popup') && !!document.querySelector('.player-controls:not(.hidden)') && document.querySelector('.player-btn.focused')?.textContent === ${JSON.stringify(origin)}`));
+      check(name + ' Back closes only its popup and restores the control',
+        (await state()).settingsAction === name && await evaluate("!document.querySelector('.ctrl-popup') && !!document.querySelector('.player-controls-vod:not(.hidden)')"));
     };
-    await popup('speed', /倍速|Speed|Velocidad/);
-    await popup('quality', /\d+P|HDR|杜比|Dolby|8K/);
+    await popup('speed');
+    await popup('quality');
+    await key('GoBack');
+    check('Back from playback settings restores the primary settings button', (await state()).primary === 'settings');
     for (let i = 0; i < 6 && (await state()).video; i++) await key('GoBack');
-    current = await state();
+    // The video can detach before the grid restores its focus ring.
+    current = await wait(s => !s.video && !s.player && s.focus, 4000);
     check('leaving playback restores card and scroll', !current.video && current.focus === playbackOrigin.focus && current.scroll === playbackOrigin.scroll, current.focus);
     await shot('tv-return');
   }
@@ -178,7 +201,7 @@ try {
       current = await wait(s => s.video && s.video.ready >= 2 && s.video.t >= position - 1, 35000);
       check('continue watching starts at the displayed saved position', current.video.t < position + 20, `saved=${position}s actual=${current.video.t.toFixed(1)}s`);
       for (let i = 0; i < 6 && (await state()).video; i++) await key('GoBack');
-      current = await state();
+      current = await wait(s => !s.video && !s.player && s.focus, 4000);
       check('leaving a resumed video restores the resume card', !current.video && current.focus === 'content--1-0', current.focus);
     }
     await key('ArrowDown');
@@ -187,9 +210,9 @@ try {
     await evaluate("window.__openVideo({bvid:'BV1xx411c7Xg',resumeMode:'none'})");
     await wait(s => s.video && s.video.t > 0.5 && s.video.ready >= 2, 35000);
     await evaluate('document.querySelector("video").currentTime = document.querySelector("video").duration - 0.25');
-    await wait(s => s.video && s.video.paused, 15000);
+    await wait(s => s.video?.ended && s.video.paused && s.endPanel, 15000);
     await sleep(500);
-    check('ended video exposes replay and the navigable related panel', await evaluate('!!document.querySelector(".panel-tab-row") && !!document.querySelector(".related-card") && /重播|Replay|Repetir/.test(document.querySelector(".player-btn")?.textContent || "")'));
+    check('ended video exposes replay and the navigable related panel', await evaluate('!!document.querySelector(".panel-tab-row") && !!document.querySelector(".related-card") && /重播|Replay|Repetir/.test(document.querySelector(".player-control[data-control=play]")?.getAttribute("aria-label") || "")'));
     await key('ArrowUp'); // cancels up-next, then goes to the tabs
     const originalScale = await evaluate('document.documentElement.style.getPropertyValue("--ui-scale")');
     try {
@@ -208,42 +231,75 @@ try {
       await evaluate(`document.documentElement.style.setProperty('--ui-scale',${JSON.stringify(originalScale)})`);
     }
     await shot('tv-ended');
-    await key('ArrowUp'); await key('Enter');
+    await key('ArrowUp');
+    await focusPrimary('play');
+    await key('Enter');
     current = await wait(s => s.video && !s.video.paused && s.video.t < 8 && s.video.ready >= 2, 15000);
     check('replay remains reachable with the remote after playback ends', true, `t=${current.video.t.toFixed(1)}`);
     for (let i = 0; i < 6 && (await state()).video; i++) await key('GoBack');
   }
-  await key('GoBack'); await key('ArrowUp'); await key('ArrowRight');
-  await sleep(1000);
+  await key('GoBack');
+  await wait(s => s.focus === 'sidebar-1-0');
+  await key('ArrowUp'); await key('ArrowRight');
+  await wait(s => s.search && s.focus === 'content-0-0');
   check('search presents its native input and two discovery columns', await evaluate('!!document.querySelector(".search-input") && document.querySelectorAll(".search-discovery .search-recs").length === 2'));
   await shot('tv-search');
-  await key('GoBack'); await key('ArrowUp'); await key('ArrowRight');
-  await sleep(400);
+  await key('GoBack');
+  await wait(s => s.focus === 'sidebar-0-0');
+  await key('ArrowUp'); await key('ArrowRight');
+  await wait(s => s.config && s.focus === 'content-0-0');
   check('preferences use the two-column layout', await evaluate('!!document.querySelector(".config-intro") && !!document.querySelector(".config-options")'));
   await shot('tv-settings');
   const settingLabel = () => evaluate('document.querySelector(".config-options .settings-row.focused > span")?.textContent');
-  const settingOrder = ['弹幕', '看完移出稍后再看', '播放结束后', '每行视频', '弹幕设置', '字幕字号', '界面字号', 'CDN 线路'];
-  // Use the current UI's DOM order so this also works in English/Spanish.
-  const visibleOrder = await evaluate('Array.from(document.querySelectorAll(".config-options > .settings-row")).slice(0,8).map(e=>e.firstElementChild.textContent)');
-  const downward = [await settingLabel()];
-  for (let i = 1; i < settingOrder.length; i++) { await key('ArrowDown'); downward.push(await settingLabel()); }
-  const upward = [await settingLabel()];
-  for (let i = 1; i < settingOrder.length; i++) { await key('ArrowUp'); upward.push(await settingLabel()); }
-  check('settings move in the same order as the screen in both directions',
-    JSON.stringify(downward) === JSON.stringify(visibleOrder) && JSON.stringify(upward) === JSON.stringify(visibleOrder.slice().reverse()), downward.join(' -> '));
+  const order = ['0-0', '1-0', '2-0', '3-0', '3-1', '4-0', '5-0', '6-0', '7-0'].map(n => 'content-' + n);
+  const rows = await evaluate("Array.from(document.querySelectorAll('.config-options > .settings-row'), el => ({ id: el.dataset.focusId, label: el.firstElementChild.textContent }))");
+  assert.deepEqual(rows.slice(0,order.length).map(row => row.id), order);
+  const walk = async (ids, direction) => {
+    for (const [index, id] of ids.entries()) {
+      if (index) await key(direction);
+      assert.equal((await state()).focus, id, direction + ' follows visible settings order');
+      assert.equal(await settingLabel(), rows.find(row => row.id === id).label);
+    }
+  };
+  await walk(order, 'ArrowDown');
+  await walk(order.slice().reverse(), 'ArrowUp');
+  check('settings move in the same order as the screen in both directions', true, rows.slice(0, order.length).map(row=>row.label).join(' -> '));
   const previousSettings = await evaluate('localStorage.getItem("bili_settings")');
-  for (let i = 0; i < 4; i++) await key('ArrowDown');
-  const pickerResults = [];
-  for (let i = 4; i <= 6; i++) {
+  await walk(order.slice(0,order.indexOf('content-4-0') + 1), 'ArrowDown');
+  for (const id of ['content-4-0', 'content-5-0', 'content-6-0']) {
     const origin = await settingLabel();
+    assert.equal((await state()).focus, id);
+    assert.equal(origin, rows.find(row => row.id === id).label);
     await key('Enter');
-    const title = await evaluate('document.querySelector(".settings-picker > div")?.textContent');
-    await key('ArrowDown'); await key('GoBack');
-    pickerResults.push(title === visibleOrder[i] && origin === await settingLabel());
+    const danmaku = id === 'content-4-0';
+    let expected = origin;
+    if (danmaku) {
+      assert.equal(await evaluate("document.querySelector('.dm-settings h2')?.textContent"), origin);
+      expected = await evaluate("document.querySelector('.dm-setting-row.selected span')?.textContent");
+      assert.ok(expected && await evaluate("document.querySelector('.dm-setting-row:first-child')?.classList.contains('selected')"));
+      await key('Enter');
+    }
+    const picker = await evaluate(`(() => {
+      const menu = document.querySelector('.settings-picker');
+      const options = menu && Array.from(menu.children).slice(1);
+      return menu && { title: menu.firstElementChild.textContent, count: options.length, active: options.findIndex(el => el.textContent.includes('✓')) };
+    })()`);
+    assert.equal(picker?.title, expected);
+    assert.ok(picker.count > 1 && picker.active >= 0);
+    await key(picker.active === picker.count - 1 ? 'ArrowUp' : 'ArrowDown');
+    await key('GoBack');
+    assert.ok(await evaluate("!document.querySelector('.settings-picker')"));
+    if (danmaku) {
+      assert.equal(await evaluate("document.querySelector('.dm-setting-row.selected span')?.textContent"), expected);
+      await key('GoBack');
+      assert.ok(await evaluate("!document.querySelector('.dm-settings')"));
+    }
+    assert.equal((await state()).focus, id);
+    assert.equal(await settingLabel(), origin);
+    assert.ok(previousSettings === await evaluate('localStorage.getItem("bili_settings")'), 'Back preserves settings: '+origin);
     await key('ArrowDown');
   }
-  check('all font pickers open for the selected row and cancel without changing settings',
-    pickerResults.every(Boolean) && previousSettings === await evaluate('localStorage.getItem("bili_settings")'));
+  check('all font pickers open for the selected row and cancel without changing settings', (await state()).focus === 'content-7-0');
 
   await key('GoBack');
   check('bottom navigation focus remains visible when the drawer opens', await evaluate(`(() => {

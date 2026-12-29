@@ -125,6 +125,9 @@ button, input { font-family: inherit; }
 .library-page { padding: 0 56px 48px; height: 100%; overflow-y: auto; }
 .library-header { display: flex; justify-content: space-between; align-items: center; padding-top: 26px; }
 .library-header .page-heading { padding: 0; }
+.library-filters { white-space: nowrap; margin: 18px 0 14px; }
+.library-page .page-state { height: auto; min-height: 520px; }
+.library-next { text-align: center; padding: 22px 0; color: var(--tv-secondary); font-size: calc(20px * var(--ui-scale)); }
 .profile-identity { display: flex; align-items: center; max-width: 600px; }
 .profile-avatar { width: 48px; height: 48px; border-radius: 50%; overflow: hidden; margin-right: 12px; background: var(--tv-surface); flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 24px; }
 .profile-avatar img { width: 100%; height: 100%; object-fit: cover; }

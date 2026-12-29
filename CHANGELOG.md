@@ -8,6 +8,11 @@
 
 This log collects the release history previously included in the README. For earlier versions, see GitHub Releases. Unreleased entries describe the test branch, not the published package.
 
+## 未发布 / Unreleased
+
+- **我的追番、我的追剧**　登录后在「我的」里直接浏览已追的番剧、国创、影视和纪录片。封面显示更新集数，片名下方显示观看进度。方向键和指针都能切换列表。
+- **继续观看**　打开剧集时按账号进度选择集数和时间。上次看完一集且有下一集时，从下一集开始。电视会按账号保存本机播放位置，试看不改变正片进度。
+
 ## v2.9.0 — 2026-12-23
 
 - **侧栏分区**　在「设置 → 侧栏分区」中从 31 个分区里选择首页入口。左栏按展示顺序排列，右栏列出可添加的分区。支持全部隐藏，也可恢复默认的六个分区。

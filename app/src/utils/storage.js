@@ -127,15 +127,35 @@ export const storage = {
   },
   setProgress(bvid, progress, duration, cid) {
     if (!bvid || !(duration > 0) || !(progress >= 0)) return;
-    const m = this.getProgressMap();
-    m[bvid] = [Math.floor(progress), Math.floor(duration), Date.now()];
+    const entry = [Math.floor(progress), Math.floor(duration), Date.now()];
     if (Number(cid) > 0) {
       const auth = this.getAuth();
-      m[bvid].push(cid, auth?.SESSDATA && !auth.DedeUserID ? null : String(auth?.DedeUserID || ''));
+      entry.push(cid, auth?.SESSDATA && !auth.DedeUserID ? null : String(auth?.DedeUserID || ''));
     }
+    this.saveProgressEntry(bvid, entry);
+  },
+  // A followed season has no single BV. Keep the episode checkpoint in
+  // the same bounded cache, scoped to the signed-in library that opened it.
+  getSeriesProgress({ followMid, seasonId, progressText }) {
+    if (!followMid || !seasonId) return null;
+    const entry = this.getProgressMap()['pgc:' + followMid + ':' + seasonId];
+    return entry && entry.source === progressText ? entry : null;
+  },
+  setSeriesProgress({ followMid, seasonId, progressText }, episode, position, duration) {
+    if (!followMid || !seasonId || !episode?.epid || !Number.isFinite(duration) || duration <= 0 ||
+        !Number.isFinite(position) || position < 1) return;
+    this.saveProgressEntry('pgc:' + followMid + ':' + seasonId, {
+      ts: Date.now(), source: progressText, remote: episode.remote, label: episode.episodeLabel, last_ep_id: episode.epid,
+      last_time: position >= duration ? -1 : Math.floor(position), fraction: Math.min(1, position / duration),
+    });
+  },
+  saveProgressEntry(key, entry) {
+    const m = this.getProgressMap();
+    m[key] = entry;
     const keys = Object.keys(m);
     if (keys.length > 300) {
-      keys.sort((a, b) => (m[a][2] || 0) - (m[b][2] || 0));
+      const stamp = k => m[k].ts || m[k][2] || 0;
+      keys.sort((a, b) => stamp(a) - stamp(b));
       for (let i = 0; i < keys.length - 300; i++) delete m[keys[i]];
     }
     this.set('progress', m);

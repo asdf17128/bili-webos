@@ -2,6 +2,17 @@
 // ADDING A LANGUAGE: copy this file to <code>.js, translate values, register
 // it in index.js DICTS. That's all.
 export default {
+  '已看完': 'Finished',
+  '我的追番': 'My anime',
+  '我的追剧': 'My shows',
+  '未观看': 'Not started',
+  '有更新': 'New',
+  '还没有追番': 'No anime followed yet',
+  '还没有追剧': 'No shows followed yet',
+  '在哔哩哔哩添加追番后，就能在这里继续看': 'Follow anime on Bilibili to watch it here.',
+  '在哔哩哔哩添加追剧后，就能在这里继续看': 'Follow shows on Bilibili to watch them here.',
+  '登录已失效，请重新登录': 'Your session expired. Sign in again.',
+  '加载更多': 'Load more',
   '合并重复弹幕': 'Merge repeated danmaku',
   '高能弹幕': 'Epic moment',
   '侧栏分区': 'Sidebar categories',

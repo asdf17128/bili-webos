@@ -10,6 +10,7 @@ import { searchParams, parseSearchPage } from './searchCategories.js';
 import { getWbiKeys, signWbi } from './wbi';
 import { logErr } from '../utils/errlog';
 import { mapLibraryPage } from '../utils/library';
+import { followedSeriesParams } from '../utils/followedSeries.js';
 import { selectLivePlayback } from '../player/liveStream';
 import { isRecommendationFeedbackReason, recommendationFeedbackContext } from '../utils/recommendationFeedback';
 import { createAccountRepair } from './accountRepair';
@@ -779,7 +780,17 @@ export async function getBangumiInfo(opts) {
   var params = {};
   if (o.epid) params.ep_id = o.epid;
   else if (o.seasonId) params.season_id = o.seasonId;
-  return wbiFetch('/pgc/view/web/season', params);
+  const info = await wbiFetch('/pgc/view/web/season', params);
+  const season = info?.result || info?.data;
+  // Some season responses omit viewer state. Only a followed season opened
+  // from the library needs this optional lookup, never every card in a list.
+  if (o.followedSeries && !o.epid && o.seasonId && info?.code === 0 && season && !season.user_status?.progress) {
+    try {
+      const status = await withDeadline(apiFetch('/pgc/view/web/season/user/status', params), 1800);
+      if (status?.code === 0) season.user_status = status.result || status.data || season.user_status;
+    } catch { /* The catalogue can still play without viewer state. */ }
+  }
+  return info;
 }
 
 // Partition/region
@@ -1190,6 +1201,10 @@ export async function getReplyReplies(oid, root, pn) {
 }
 
 // ============ History & Favorites ============
+
+export async function getFollowedSeries(mid, type, pn, ps) {
+  return apiFetch('/x/space/bangumi/follow/list', followedSeriesParams(mid, type, pn, ps));
+}
 
 export async function getHistory(max, viewAt, ps) {
   return wbiFetch('/x/web-interface/history/cursor', { ps: ps || 20, type: '', max: max || 0, view_at: viewAt || 0 });

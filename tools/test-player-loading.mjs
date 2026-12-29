@@ -60,6 +60,7 @@ const stub = `class Player {
 export default {Player,polyfill:{installAll(){}}};`;
 async function run(name, mode, fn, scale) {
  if(process.env.LOADING_FILTER&&!new RegExp(process.env.LOADING_FILTER).test(name))return;
+ const pgcSuccess=mode==='pgc-success'||mode==='follow-pgc';
  const context=await browser.newContext({viewport:{width:1920,height:1080},serviceWorkers:'block'});
  await context.routeWebSocket('**/*',socket=>socket.close());
  await context.addInitScript(({mode,scale})=>{
@@ -91,6 +92,7 @@ async function run(name, mode, fn, scale) {
   if(u.pathname.endsWith('/x/relation'))data={attribute:0};
   if(u.pathname.endsWith('/x/relation/modify')) { calls.follow=(calls.follow||0)+1; const form=new URLSearchParams(route.request().postData()); assert.equal(form.get('fid'),'1'); assert.equal(form.get('act'),'1'); }
   if(u.pathname.endsWith('/nav'))data={...(mode.startsWith('member-')?{isLogin:true,uname:'Member fixture',mid:1,vipStatus:1,vipType:2}:{}),wbi_img:{img_url:'https://a/abcdefghijklmnopqrstuvwxyz123456.png',sub_url:'https://a/abcdefghijklmnopqrstuvwxyz123456.png'}};
+  if(mode==='follow-pgc' && u.pathname.endsWith('/nav'))Object.assign(data,{isLogin:true,uname:'Series fixture',mid:1});
   if(u.pathname.endsWith('/view')){calls.info++;calls.events.push({type:'view',at:Date.now()});if(mode==='slow-info')await new Promise(r=>setTimeout(r,1200));data={aid:1,cid:2,bvid:'BVtest',pages:mode==='startup-part'?[{cid:2},{cid:3}]:[{cid:2}],title:mode.startsWith('layout')?'日本有钱人的小别墅能有多离谱！超迷你设计成这样就问你敢住吗':'加载回归',owner:{mid:1,name:mode.startsWith('layout')?'11区小豪的故事':'测试'},pubdate:1790323200,stat:{}};}
   if(u.pathname.endsWith('/playurl')){
     if(mode==='pgc-region') { calls.playurl++; return route.fulfill({json:{code:-10403,result:{}}}); }
@@ -98,7 +100,7 @@ async function run(name, mode, fn, scale) {
     if(mode==='quality-voucher' && calls.playurl>0) { calls.playurl++; return route.fulfill({json:{code:0,data:{v_voucher:'private'}}}); }
     if(mode==='risk-voucher') { calls.playurl++; return route.fulfill({json:{code:0,data:{v_voucher:'private'}}}); }
     calls.playurl++;(calls.requestedQualities||(calls.requestedQualities=[])).push(Number(u.searchParams.get('qn')));calls.events.push({type:'playurl',cid:u.searchParams.get('cid'),at:Date.now()});if(mode.startsWith('startup'))await new Promise(r=>setTimeout(r,500));
-    const qn=mode==='pgc-success'||mode.startsWith('denied-segment-switch-')||mode==='quality-restore'||mode.startsWith('native-speed')?Number(u.searchParams.get('qn')||80):mode==='resolution-8k'?127:mode==='codec-fallback'?120:mode.startsWith('dolby')?126:80;
+    const qn=pgcSuccess||mode.startsWith('denied-segment-switch-')||mode==='quality-restore'||mode.startsWith('native-speed')?Number(u.searchParams.get('qn')||80):mode==='resolution-8k'?127:mode==='codec-fallback'?120:mode.startsWith('dolby')?126:80;
     data={quality:qn,accept_quality:[qn,16],dash:{duration:100,video:[{id:qn,bandwidth:1000,baseUrl:'https://media.bilivideo.com/video',codecs:qn===126?'hvc1.2.4.L156.90':'avc1.640028',width:1920,height:1080,frameRate:mode==='dolby-120'?'120000/1001':mode==='dolby-unknown'?'':'60000/1001',SegmentBase:{Initialization:'0-51',indexRange:'52-70'}}],audio:[]}};
     if(mode.startsWith('denied-segment-')) {
       const fresh=mode==='denied-segment-switch-fresh'||(mode==='denied-segment-renewed'||mode==='denied-segment-host-persistent')&&calls.playurl>1;
@@ -158,7 +160,7 @@ async function run(name, mode, fn, scale) {
   if(u.pathname.endsWith('/list.so'))return route.fulfill({contentType:'text/xml',body:'<i><d p="1,1,28,16777215,0,0,0,0">弹幕字号验证</d></i>'});
   if(u.pathname.endsWith('/archive/related') && mode.startsWith('layout'))data=Array.from({length:30},(_,i)=>({bvid:'BVrelated'+i,title:'推荐视频 '+i,owner:{name:'测试UP'},duration:553}));
   if(u.pathname.endsWith('/x/v2/reply')) data={page:{count:3},replies:Array.from({length:3},(_,i)=>({rpid:i+1,member:{uname:'测试用户'},content:{message:'评论内容 '+i},like:1}))};
-  if(mode==='pgc-success' && u.pathname.endsWith('/playurl')) {
+  if(pgcSuccess && u.pathname.endsWith('/playurl')) {
     assert.ok(u.pathname.endsWith('/pgc/player/web/v2/playurl'));
     return route.fulfill({json:{code:0,result:{video_info:data}}});
   }
@@ -951,14 +953,14 @@ await run('remote media keys support play pause toggle and ignore held repeats',
  assert.equal(await page.evaluate(()=>window.__probe.loads),1);
 });
 
-async function pgcFixture(page, episodes) {
+async function pgcFixture(page, episodes, progress) {
   const seasons = [], streams = [];
   await page.route('**/pgc/view/web/season?**', route => {
     const params = new URL(route.request().url()).searchParams;
     const id = params.get('ep_id') || params.get('season_id');
     seasons.push(id);
     return route.fulfill({ json: id ? { code: 0, result: {
-      season_id: 111, season_title: '本地测试剧集', episodes,
+      season_id: 111, season_title: '本地测试剧集', episodes, user_status: progress && { progress },
     } } : { code: -400 } });
   });
   page.on('request', request => {
@@ -969,6 +971,60 @@ async function pgcFixture(page, episodes) {
   });
   return { seasons, streams };
 }
+
+async function openFollowedSeries(page, { progress, fallback }) {
+  const episodes = [222, 223, 224].map((id, i) => ({ id, cid: 333 + i, title: String(i + 1), duration: 100000 }));
+  const { seasons, streams } = await pgcFixture(page, episodes, progress);
+  const statuses = [];
+  await page.route('**/pgc/view/web/season/user/status?**', route => {
+    statuses.push(new URL(route.request().url()).searchParams.get('season_id'));
+    return route.fulfill({ json: { code: 0, result: { progress: fallback } } });
+  });
+  await page.route('**/space/bangumi/follow/list?**', route => route.fulfill({ json: { code: 0, data: {
+    total: 1, list: [{ season_id: 111, title: '本地测试剧集', new_ep: { id: 224, index_show: '更新至第3话' } }],
+  } } }));
+  await page.locator('.sidebar-item').filter({ hasText: '我的' }).click();
+  await page.locator('.library-page .fav-chip').filter({ hasText: '追番' }).click();
+  const card = page.locator('.library-page .video-card').filter({ hasText: '本地测试剧集' });
+  await card.click();
+  await page.waitForFunction(() => window.__probe.positions.length || document.querySelector('.player-error'));
+  assert.equal(await page.locator('.player-error').count(), 0);
+  assert.deepEqual(seasons, ['111']);
+  assert.deepEqual(statuses, fallback ? ['111'] : [], 'only request viewer status when missing from the season');
+  return { card, streams };
+}
+
+for (const [name, viewer, episode, cid, position] of [
+  ['resume via viewer status', { fallback: { last_ep_id: 223, last_time: 37 } }, '223', '334', 37],
+  ['advance after completion', { progress: { last_ep_id: 222, last_time: -1 } }, '223', '334', undefined],
+  ['ignore expired progress', { progress: { last_ep_id: 999, last_time: 42 } }, '222', '333', undefined],
+]) {
+  await run('PGC followed series: ' + name, 'follow-pgc', async page => {
+    const { streams } = await openFollowedSeries(page, viewer);
+    assert.deepEqual(streams, [[episode, cid, '80']]);
+    assert.deepEqual(await page.evaluate(() => window.__probe.positions), [position], 'Shaka receives seconds for the selected episode only');
+  });
+}
+
+await run('PGC followed series: resume saved episode and update its card on exit', 'follow-pgc', async page => {
+  const { card, streams } = await openFollowedSeries(page, { progress: { last_ep_id: 223, last_time: 42 } });
+  const stream = ['223', '334', '80'];
+  assert.deepEqual(streams, [stream]);
+  assert.deepEqual(await page.evaluate(() => window.__probe.positions), [42]);
+  await page.locator('video').evaluate(v => {
+    Object.defineProperty(v, 'currentTime', { configurable: true, value: 55 });
+    v.dispatchEvent(new Event('timeupdate'));
+  });
+  await leavePlayer(page);
+  await card.getByText('第2话 · 0:55', { exact: true }).waitFor();
+  assert.equal(await card.locator('.video-card-progress i').evaluate(el => el.style.width), '55%');
+
+  // The mocked account still reports 42s, so only the local checkpoint can resume at 55s.
+  await card.click();
+  await page.waitForFunction(() => window.__probe.positions.length === 2 || document.querySelector('.player-error'));
+  assert.deepEqual(streams, [stream, stream]);
+  assert.deepEqual(await page.evaluate(() => window.__probe.positions), [42, 55]);
+});
 
 for (const [shape, fields] of Object.entries({
   'season URL': { url: 'https://www.bilibili.com/bangumi/play/ss111' },

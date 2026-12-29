@@ -5,20 +5,21 @@ import React, { useState } from 'react';
 import { storage } from '../utils/storage';
 import { getHistory, getLiveRoomInfo, mediaProxyBase, getToView } from '../api/client';
 import VideoCard from '../components/VideoCard';
-import { useFocusable, setFocus, onFocusChange } from '../hooks/useFocus';
+import PageState, { FocusButton, GridSkeleton } from '../components/PageState';
+import useFollowedSeries from '../hooks/useFollowedSeries';
+import { useFocusable, setFocus, onFocusChange, getCurrentFocusId } from '../hooks/useFocus';
 import { t } from '../i18n';
 
-// 「观看历史 / 稍后再看」切换。焦点落到 chip 上就切换(选中即切换),与收藏页
-// 的收藏夹 chip 行为一致;OK 只是把焦点送进网格。
+// Focus selects a tab. Down/OK always enter the first card, even if there
+// are fewer columns than tabs. Up from the grid returns to the selected tab.
 function TabChip({ label, idx, active, onSelect }) {
-  // isFocused 必须进 className:焦点系统是直接改 classList 加 .focused 的
-  // (零重渲染),而切 tab 会让 React 用新的 className 字符串重渲染这两个 chip,
-  // 把 .focused 覆盖掉 —— 表现就是"按右两下,第二个按钮颜色不一样"。
+  // Preserve the focus manager’s .focused class when React changes the active tab.
   const { props, isFocused } = useFocusable({
     id: `content-0-${idx}`, row: 0, col: idx, group: 'content', onSelect,
+    onNavigate: dir => dir === 'down' ? 'content-1-0' : null,
   });
   return (
-    <div {...props}
+    <div {...props} role="tab" aria-selected={active}
       className={`fav-chip${active ? ' fav-chip-active' : ''}${isFocused ? ' focused' : ''}`}>
       {label}
     </div>
@@ -51,11 +52,20 @@ function proxyImg(url) {
 export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [tab, setTab] = useState(0);            // 0 = 观看历史, 1 = 稍后再看
+  const tabs = [t('观看历史'), t('稍后再看'), t('我的追番'), t('我的追剧')];
+  const [tab, setTab] = useState(0);
   const [toview, setToview] = useState(null);   // null = 还没拉过
   const [toviewLoading, setToviewLoading] = useState(false);
   const [toast, setToast] = useState('');
   const cols = storage.getGridCols();
+  const type = user && tab >= 2 ? tab - 1 : null;
+  const series = useFollowedSeries(user?.mid, type, cols);
+  const selectedTab = 'content-0-' + tab;
+  const returnToTab = direction => direction === 'up' ? selectedTab : null;
+  const list = type ? series.items : tab === 1 ? (toview || []) : items;
+  const busy = type ? series.loading : tab === 1 ? (toviewLoading || toview === null) : loading;
+  const pendingEntry = React.useRef(null);
+  const library = React.useRef(null);
 
   const flash = React.useCallback((msg) => {
     setToast(msg);
@@ -81,33 +91,41 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
     setToviewLoading(false);
   }, [user]);
 
-  // 焦点落到 chip 行就切 tab(选中即切换)。但**从网格往上回来**时不能这么算:
-  // 网格第 0 列往上落到 content-0-0 = 观看历史,tab 就被顺手切回去了 —— 这正是
-  // 「进稍后再看→按下进列表→再上来,直接跳回观看历史」的 bug。
-  // 修法:记住上一次焦点在哪一行,从 row>=1 回到 row 0 时,把焦点送回**当前 tab
-  // 对应的那个 chip**,不改 tab。
-  const lastRowRef = React.useRef(0);
-  const tabRef = React.useRef(0);
-  tabRef.current = tab;
+  React.useEffect(() => onFocusChange(id => {
+    pendingEntry.current = null;
+    const chip = id?.match(/^content-0-(\d+)$/);
+    if (chip && user && +chip[1] < tabs.length) setTab(+chip[1]);
+  }), [user, tabs.length]);
+
   React.useEffect(() => {
-    return onFocusChange((fid) => {
-      const m = fid && fid.match(/^content-(\d+)-(\d+)$/);
-      if (!m) return;
-      const row = parseInt(m[1]);
-      const col = parseInt(m[2]);
-      const cameFromGrid = lastRowRef.current >= 1;
-      lastRowRef.current = row;
-      if (row !== 0) return;
-      if (col > 1) return;
-      if (cameFromGrid) {
-        // 回到 chip 行:停在当前 tab 上,不切换
-        if (col !== tabRef.current) setFocus(`content-0-${tabRef.current}`);
-        return;
-      }
-      setTab(col);
-      if (col === 1 && toview === null && !toviewLoading) loadToView();
-    });
-  }, [toview, toviewLoading, loadToView]);
+    if (tab === 1 && toview === null) loadToView();
+  }, [tab, toview, loadToView]);
+
+  React.useLayoutEffect(() => {
+    if (library.current) library.current.scrollTop = 0;
+  }, [tab]);
+
+  // Remember an early OK during the first load. A tab change, Back or
+  // pointer move cancels it so late data cannot steal focus.
+  const enterList = idx => {
+    if (idx !== tab) { setTab(idx); return; }
+    if (busy && !list.length) pendingEntry.current = selectedTab;
+    else setFocus('content-1-0');
+  };
+  React.useLayoutEffect(() => {
+    if (!pendingEntry.current || busy) return;
+    if (pendingEntry.current === selectedTab && getCurrentFocusId() === selectedTab) setFocus('content-1-0');
+    pendingEntry.current = null;
+  }, [busy, selectedTab]);
+
+  const retry = () => {
+    if (list.length) setFocus('content-' + Math.ceil(list.length / cols) + '-0');
+    else {
+      setFocus(selectedTab);
+      pendingEntry.current = selectedTab;
+    }
+    series.load();
+  };
 
   // 长按卡片走统一的卡片菜单(CardMenu),不在这里直接删 —— 直接删太容易误触,
   // 而且和其它页面的长按行为不一致。菜单删完派 'toview-changed',这里跟着摘卡。
@@ -121,14 +139,14 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
         // 被移除的那张卡正是焦点所在,卸载后 currentFocusId 就指向一个不存在的
         // 元素 —— 电视上表现为"遥控器突然没反应"。移完把焦点安置好:还有卡就落
         // 第一张,空了就退回当前 tab 的 chip。等一帧,让 React 先把卡摘掉。
-        setTimeout(() => setFocus(next.length ? 'content-1-0' : `content-0-${tabRef.current}`), 60);
+        if (tab === 1) setTimeout(() => setFocus(next.length ? 'content-1-0' : 'content-0-1'), 60);
         return next;
       });
       flash(t('已从稍后再看移除'));
     };
     window.addEventListener('toview-changed', onChanged);
     return () => window.removeEventListener('toview-changed', onChanged);
-  }, [loadToView, flash]);
+  }, [loadToView, flash, tab]);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -224,7 +242,7 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
   const avatar = proxyImg(user?.face);
 
   return (
-    <div className="library-page">
+    <div className="library-page" ref={library}>
       <header className="library-header">
         <div className="page-heading"><h1>{t('我的')}</h1></div>
         <div className="profile-identity"><div className="profile-avatar">{avatar ? <img src={avatar} alt="" /> : (user?.uname || 'B')[0]}</div>
@@ -237,16 +255,23 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
       {/* 焦点行 0:登录后是 tab 行,未登录是上面的扫码按钮 —— 两种情况下
           卡片都从行 1 开始,所以下面的行号不用再分情况。 */}
       {user && (
-        <div style={{ whiteSpace: 'nowrap', margin: '18px 0 14px' }}>
-          <TabChip label={t('观看历史')} idx={0} active={tab === 0} onSelect={() => setFocus('content-1-0')} />
-          <TabChip label={t('稍后再看')} idx={1} active={tab === 1} onSelect={() => setFocus('content-1-0')} />
+        <div className="library-filters" role="tablist">
+          {tabs.map((label, idx) => <TabChip key={label} label={label} idx={idx}
+            active={tab === idx} onSelect={() => enterList(idx)} />)}
         </div>
       )}
       {!user && <div style={{ fontSize: 'calc(20px * var(--ui-scale))', color: '#aaa', margin: '18px 0 14px' }}>{t('最近观看')}</div>}
 
       {(() => {
-        const list = tab === 1 ? (toview || []) : items;
-        const busy = tab === 1 ? (toviewLoading || toview === null) : loading;
+        if (type && !list.length) {
+          if (busy) return <GridSkeleton cols={cols} />;
+          if (series.error) return <PageState row={1} onNavigate={returnToTab}
+            title={t('内容加载失败')} description={series.error.code === -101
+              ? t('登录已失效，请重新登录') : t('请检查网络连接后重试')}
+            action={t('重试')} onAction={retry} />;
+          return <PageState title={tab === 2 ? t('还没有追番') : t('还没有追剧')}
+            description={tab === 2 ? t('在哔哩哔哩添加追番后，就能在这里继续看') : t('在哔哩哔哩添加追剧后，就能在这里继续看')} />;
+        }
         if (list.length === 0) {
           return (
             <div style={{ color: 'var(--tv-secondary)', fontSize: 'calc(20px * var(--ui-scale))', padding: '44px 0' }}>
@@ -270,12 +295,13 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
                 return (
                   <VideoCard
                     cols={cols}
-                    key={v.bvid || `i-${i}`}
+                    key={type ? v.seasonId : v.bvid || `i-${i}`}
                     video={v}
                     focusId={`content-${row}-${i % cols}`}
                     row={row}
                     col={i % cols}
                     group="content"
+                    onNavigate={row === 1 && user ? returnToTab : undefined}
                     onSelect={(vv) => {
                       // 官方 app 的稍后再看是按列表连播的,这里对齐:点开哪个就从
                       // 哪个开始,播完自动下一个(播放器已有 playlist 顺序播放机制)。
@@ -289,6 +315,14 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
                 );
               })}
             </CardGrid>
+            {type && series.hasMore && (
+              <div className="library-next">
+                {busy ? t('加载中…') : <FocusButton row={Math.ceil(list.length / cols) + 1}
+                  id={`content-${Math.ceil(list.length / cols) + 1}-0`} onSelect={retry}>
+                  {series.error ? t('加载失败，按确认重试') : t('加载更多')}
+                </FocusButton>}
+              </div>
+            )}
           </>
         );
       })()}

@@ -519,7 +519,7 @@ export default function App() {
           <SearchPage key={user?.mid || 'guest'} active={page === 'search'} onPlayVideo={handlePlayVideo} backRef={searchBack} />
           {page === 'favorites' && (loggedIn ? <FavoritesPage userMid={user?.mid} onPlayVideo={handlePlayVideo} /> :
             <PageState title={t('收藏的好内容，在电视上看')} description={t('扫码登录，同步你的关注与收藏')} action={t('扫码登录')} onAction={() => setShowLogin(true)} />)}
-          {page === 'settings' && <SettingsPage user={user} onPlayVideo={handlePlayVideo} onRequestLogin={() => setShowLogin(true)} />}
+          {page === 'settings' && <SettingsPage key={user?.mid || 'guest'} user={user} onPlayVideo={handlePlayVideo} onRequestLogin={() => setShowLogin(true)} />}
           {page === 'config' && <ConfigPage onLogout={handleLogout} user={user} loggingOut={loggingOut}
             partitionIds={partitionIds} onPartitionsSaved={ids => {
               setPartitionIds(ids);

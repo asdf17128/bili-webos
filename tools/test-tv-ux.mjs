@@ -43,6 +43,7 @@ async function fixture(options = {}) {
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   const calls = { feed: 0, qr: 0, popular: 0, folders: [], follows: [], following: false };
+  const delayedAnime = options.delayAnime && new Promise(resolve => { calls.releaseAnime = resolve; });
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin === new URL(baseUrl).origin) {
@@ -91,6 +92,23 @@ async function fixture(options = {}) {
       body.data = { item: items('推荐') };
     }
     if (url.pathname.endsWith('/popular')) { calls.popular++; body.data = { list: items('热门'), no_more: true }; }
+    if (url.pathname.endsWith('/space/bangumi/follow/list')) {
+      const params = url.searchParams;
+      const type = Number(params.get('type')), pn = Number(params.get('pn')), ps = Number(params.get('ps'));
+      (calls.series ||= []).push({ type, pn, ps, vmid: params.get('vmid') });
+      if (delayedAnime && type === 1) await delayedAnime;
+      if (options.failSeriesPage === pn && calls.series.length === pn) return route.abort();
+      const total = options.emptyAnime && type === 1 ? 0 : options.moreSeries ? ps + 4 : 4;
+      const list = Array.from({ length: Math.min(ps, total - (pn - 1) * ps) }, (_, i) => {
+        const n = (pn - 1) * ps + i - (pn > 1 ? 1 : 0); // Page two repeats the last season.
+        const name = type === 1 ? '番剧' : '电视剧';
+        return { season_id: type * 1000 + n, title: name + n, season_type_name: name,
+          cover: 'https://i0.hdslb.com/bfs/archive/ux-' + n + '.jpg',
+          progress: n ? '' : '看到第3话', is_new: n ? 0 : 1,
+          new_ep: { id: 508, title: '8', index_show: '更新至第8话' } };
+      });
+      body.data = { list, total, pn, ps };
+    }
     if (url.pathname.endsWith('/history/cursor')) {
       if (options.historyDelay) await new Promise(r => setTimeout(r, options.historyDelay));
       if (options.historyError) return route.abort();
@@ -1546,6 +1564,157 @@ await test('font pickers update their own setting and resume at the same row', a
 });
 
 
+
+async function enterLibrary(page) {
+  await ready(page);
+  await page.locator('.sidebar-item').nth(-2).click();
+  await page.locator('.library-page [data-focus-id="content-0-0"].focused').waitFor();
+}
+async function focusAnime(page) {
+  await enterLibrary(page);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await focused(page), 'content-0-2');
+}
+await test('followed series: guests keep the login action and never request private lists', async ({ page, calls }) => {
+  await enterLibrary(page);
+  assert.match(await page.locator('.library-page .focused').innerText(), /扫码登录/);
+  assert.equal(await page.locator('.library-page .fav-chip').count(), 0);
+  assert.equal(calls.series, undefined);
+});
+await test('followed series: remote opens the saved episode, not the latest, and returns to its card', async ({ page, calls }) => {
+  const seasons = [], episodes = [];
+  await page.route('**/pgc/view/web/season?**', route => {
+    const id = Number(new URL(route.request().url()).searchParams.get('season_id'));
+    seasons.push(id);
+    return route.fulfill({ json: { code: 0, result: { season_id: id, season_title: '番剧0',
+      user_status: { progress: { last_ep_id: 503, last_time: 42 } },
+      episodes: Array.from({length: 8}, (_, i) => ({ id: 501+i, cid: 601+i, title: String(i+1), duration: 1440000 })) } } });
+  });
+  await page.route('**/pgc/player/web/v2/playurl?**', route => {
+    const params = new URL(route.request().url()).searchParams;
+    episodes.push([params.get('ep_id'), params.get('cid')]);
+    return route.fulfill({ json: { code: -10403 } });
+  });
+  await focusAnime(page);
+  const card = page.locator('.library-page .video-card').first();
+  await card.waitFor();
+  const text = await card.innerText();
+  assert.match(text, /看到第3话/);
+  assert.match(text, /更新至第8话/);
+  assert.deepEqual(calls.series.map(q => [q.type, q.pn, q.vmid]), [[1, 1, '123']]);
+  assert.deepEqual(seasons, [], 'no per-card season requests when browsing');
+  await page.keyboard.press('Enter');
+  assert.equal(await focused(page), 'content-1-0');
+  await page.keyboard.press('Enter');
+  await page.locator('.player-error').waitFor();
+  assert.equal(seasons[0], 1000);
+  assert.deepEqual(episodes[0], ['503', '603']);
+  await page.keyboard.press('Backspace');
+  await page.locator('.player-error').waitFor({ state: 'detached' });
+  await page.locator('.library-page .video-card.focused').waitFor();
+  assert.equal(await focused(page), 'content-1-0');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await focused(page), 'content-0-2');
+}, { auth: true });
+await test('followed series: pointer switches to drama and a late anime response cannot replace it', async ({ page, calls }) => {
+  const started = page.waitForRequest('**/space/bangumi/follow/list?**');
+  await focusAnime(page);
+  const request = await started;
+  await page.keyboard.press('Enter'); // A pending entry must not steal focus after switching.
+  await page.locator('.library-page .fav-chip').nth(3).click();
+  await page.getByText('电视剧0', { exact:true }).waitFor();
+  const dramaFocus = await focused(page);
+  const finished = page.waitForEvent('requestfinished', r => r === request);
+  calls.releaseAnime();
+  await finished;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await focused(page), dramaFocus);
+  assert.deepEqual(calls.series.map(q => q.type), [1, 2]);
+  assert.equal(await page.locator('.library-page .video-card-title').first().innerText(), '电视剧0');
+  assert.match(await page.locator('.library-page .fav-chip-active').innerText(), /追剧/);
+}, { auth: true, delayAnime: true });
+await test('followed series: OK during a slow first load enters the first card on arrival', async ({ page, calls }) => {
+  const started = page.waitForRequest('**/space/bangumi/follow/list?**');
+  await focusAnime(page);
+  await started;
+  await page.keyboard.press('Enter');
+  calls.releaseAnime();
+  await page.locator('.library-page .video-card.focused').waitFor();
+  assert.equal(await focused(page), 'content-1-0');
+}, { auth: true, delayAnime: true });
+await test('followed series: empty anime list keeps drama one key away', async ({ page }) => {
+  await focusAnime(page);
+  await page.locator('.library-page').getByText(/暂无.*追番|还没.*追番/).first().waitFor();
+  assert.equal(await page.locator('.library-page .video-card').count(), 0);
+  await page.keyboard.press('ArrowRight');
+  await page.getByText('电视剧0', { exact:true }).waitFor();
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await focused(page), 'content-1-0');
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await focused(page), 'content-0-3');
+}, { auth: true, emptyAnime: true });
+await test('followed series: network failures offer a retry in the selected tab', async ({ page, calls }) => {
+  await focusAnime(page);
+  await page.locator('.library-page').getByText('重试', { exact:true }).click();
+  await page.getByText('番剧0', { exact:true }).waitFor();
+  assert.deepEqual(calls.series.map(q => [q.type, q.pn]), [[1,1],[1,1]]);
+  assert.match(await page.locator('.library-page .fav-chip-active').innerText(), /追番/);
+  assert.equal(await focused(page), 'content-1-0');
+}, { auth: true, failSeriesPage: 1 });
+await test('followed series: a failed second page keeps existing cards and retries the same page by remote', async ({ page, calls }) => {
+  await focusAnime(page);
+  const cards = page.locator('.library-page .video-card');
+  await cards.first().waitFor();
+  const { ps } = calls.series[0], rows = Math.ceil(ps / 4);
+  for (let i = 0; i < rows; i++) await page.keyboard.press('ArrowDown');
+  await page.locator('.library-next').getByText(/重试/).waitFor();
+  assert.equal(await cards.count(), ps);
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await focused(page), 'content-' + (rows + 1) + '-0');
+  await page.keyboard.press('Enter');
+  await cards.nth(ps).waitFor();
+  assert.equal(await focused(page), 'content-' + rows + '-0');
+  assert.deepEqual(calls.series.map(q => q.pn), [1, 2, 2]);
+}, { auth: true, cols: 4, moreSeries: true, failSeriesPage: 2 });
+await test('followed series: paging appends once, deduplicates adjacent pages and stops at the total', async ({ page, calls }) => {
+  await focusAnime(page);
+  const cards = page.locator('.library-page .video-card');
+  await cards.first().waitFor();
+  const { ps } = calls.series[0];
+  await page.keyboard.press('Enter');
+  for (let i = 0; i < Math.ceil(ps / 4); i++) await page.keyboard.press('ArrowDown');
+  await page.waitForFunction(n => document.querySelectorAll('.library-page .video-card').length === n, ps + 3);
+  for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
+  await page.waitForTimeout(250);
+  const titles = await page.locator('.library-page .video-card-title').allTextContents();
+  assert.equal(new Set(titles).size, ps + 3);
+  assert.deepEqual(calls.series.map(q => q.pn), [1, 2]);
+  const end = await page.locator('.library-page .video-card.focused').boundingBox();
+  assert.ok(end && end.y >= 0 && end.y + end.height <= 1081);
+}, { auth: true, cols: 4, moreSeries: true });
+for (const language of ['zh', 'en', 'es']) {
+  await test('followed series: four tabs and card metadata fit the largest text (' + language + ')', async ({ page }) => {
+    await enterLibrary(page);
+    const tabs = page.locator('.library-page .fav-chip');
+    assert.equal(await tabs.count(), 4);
+    await tabs.nth(2).click();
+    await page.waitForFunction(() => {
+      const cards = Array.from(document.querySelectorAll('.library-page .video-card'));
+      return cards.length === 4 && cards.every(card =>
+        card.querySelector('img')?.naturalWidth && card.querySelector('.video-card-title').textContent.trim());
+    });
+    const fits = await tabs.evaluateAll(els => els.every(el => {
+      const r = el.getBoundingClientRect();
+      return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight && el.scrollWidth <= el.clientWidth + 1;
+    }));
+    assert.ok(fits);
+    const info = page.locator('.library-page .video-card-info');
+    assert.equal(await info.count(), 4);
+    assert.ok(await info.evaluateAll(els => els.every(el => el.scrollHeight <= el.clientHeight + 1)));
+    await page.screenshot({ path: output + '/followed-series-' + language + '.png', animations: 'disabled' });
+  }, { auth: true, language, cols: 4, scale: 1.25 });
+}
 
 await test('library native scrolling keeps the last large card visible', async ({ page }) => {
   await ready(page); await page.waitForTimeout(400);

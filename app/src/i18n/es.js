@@ -1,5 +1,16 @@
 // Spanish dictionary. Keys are the Chinese source strings (see index.js).
 export default {
+  '已看完': 'Visto',
+  '我的追番': 'Mi anime',
+  '我的追剧': 'Mis series',
+  '未观看': 'Sin empezar',
+  '有更新': 'Nuevo',
+  '还没有追番': 'Aún no sigues ningún anime',
+  '还没有追剧': 'Aún no sigues ninguna serie',
+  '在哔哩哔哩添加追番后，就能在这里继续看': 'Sigue anime en Bilibili para verlo aquí.',
+  '在哔哩哔哩添加追剧后，就能在这里继续看': 'Sigue series en Bilibili para verlas aquí.',
+  '登录已失效，请重新登录': 'Tu sesión ha caducado. Vuelve a iniciar sesión.',
+  '加载更多': 'Cargar más',
   '合并重复弹幕': 'Agrupar danmaku repetidos',
   '高能弹幕': 'Momento épico',
   '侧栏分区': 'Categorías de la barra lateral',

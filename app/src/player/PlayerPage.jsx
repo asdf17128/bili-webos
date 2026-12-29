@@ -38,6 +38,7 @@ import PlayerPrimaryControls, { PlayerControlToast } from './PlayerPrimaryContro
 import { createControlFocus } from './controlFocus';
 import { createRemoteRepeat } from './remoteRepeat';
 import { createProgressReporter } from './progressReporter';
+import { resolveFollowedEpisode, seriesPositionKey } from '../utils/followedSeries';
 import { controlTiming } from './controlTiming';
 import PlayerRecommendationGrid from './PlayerRecommendationGrid';
 import SubtitleLayer from './SubtitleLayer';
@@ -791,7 +792,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
       let seasonRequest;
       const readSeason = () => {
         if (!seasonRequest) {
-          seasonRequest = trace.measure('view', () => getBangumiInfo({ epid, seasonId: video.seasonId })).then(info => {
+          seasonRequest = trace.measure('view', () => getBangumiInfo({ epid, seasonId: video.seasonId, followedSeries: video.followedSeries })).then(info => {
             const season = info?.result || info?.data;
             if (info?.code !== 0 || !Array.isArray(season?.episodes)) throw new Error('No season episodes');
             return season;
@@ -806,17 +807,24 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
 
       if (isBangumi) {
         if (!epid && !video.seasonId) throw new Error('Missing episode or season ID');
-        let episodeAid = video.aid || null;
+        let episodeAid = video.aid || null, episodeLabel = video.episodeLabel, remote = video.remote;
         if (!cid || !epid) {
           try {
             const season = await readSeason();
             // Only a season-level selection may default to its first episode.
             // An explicit episode can be a special absent from the main list.
             const eps = season.episodes;
-            const ep = epid ? eps.find(e => episodeId(e) === epid)
+            const follow = video.followedSeries && video.resumeMode === 'auto' && !epid && !cid
+              ? resolveFollowedEpisode(season, season.user_status, storage.getSeriesProgress(video)) : null;
+            if (follow) {
+              resumeProgress = follow.progress;
+              remote = seriesPositionKey(season.user_status);
+            }
+            const ep = follow ? follow.episode : epid ? eps.find(e => episodeId(e) === epid)
               : cid ? eps.find(e => episodeId(e) && positiveId(e.cid) === Number(cid)) : eps.find(episodeId);
             if (ep) {
               epid = episodeId(ep);
+              episodeLabel = ep.title;
               cid = cid || positiveId(ep.cid);
               episodeAid = positiveId(ep.aid) || episodeAid;
             }
@@ -827,7 +835,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
           }
         }
         if (!epid) throw new Error('No matching episode');
-        episodeRef.current = { epid, cid, aid: episodeAid };
+        episodeRef.current = { epid, cid, aid: episodeAid, episodeLabel, remote };
         videoAidRef.current = episodeAid;
       }
       // UGC: always fetch the view so we have the 分P page list + aid (needed
@@ -1156,6 +1164,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
             storage.setProgress(video.bvid, completedAt, completedAt, cidRef.current);
             reportHeartbeat(video.bvid, cidRef.current, completedAt, (Date.now() - startTimeRef.current) / 1000);
           }
+          if (!previewRef.current && video.followMid) storage.setSeriesProgress(video, episodeRef.current, completedAt, completedAt);
           // 看完自动移出稍后再看(设置项,默认关)。只对**从稍后再看点开**的视频生效
           // ——否则会对着从没进过队列的视频白发一个删除请求。
           if (!previewRef.current && !removedFromToView && video?.fromToView && storage.getSettings().toviewAutoRemove) {
@@ -1260,6 +1269,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
           const eps = result.episodes.filter(episodeId).map(e => ({
             isBangumi: true, seasonId: positiveId(result.season_id) || video.seasonId,
             epid: episodeId(e), cid: positiveId(e.cid), aid: positiveId(e.aid),
+            followMid: video.followMid, progressText: video.progressText, episodeLabel: e.title, remote: episodeRef.current?.remote,
             title: e.long_title ? t('第{n}话', { n: e.title }) + ' ' + e.long_title : (e.share_copy || t('第{n}话', { n: e.title })),
             pic: e.cover, owner: { name: result.season_title || '' },
           }));
@@ -1612,6 +1622,9 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
         // Local progress map: every list's cards draw the resume bar from this.
         storage.setProgress(video.bvid, position, v.duration || 0, cidRef.current);
       }
+      if (!previewRef.current && v && video?.followMid) {
+        storage.setSeriesProgress(video, episodeRef.current, v.ended ? v.duration : v.currentTime, v.duration);
+      }
       // Wake the (mounted, memo'd) list cards so their bars show this session.
       storage.notifyProgressChange();
     };
@@ -1639,6 +1652,10 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
       if (!previewRef.current && videoRef.current && video?.bvid && cidRef.current && !videoRef.current.paused) {
         reportHeartbeat(video.bvid, cidRef.current, videoRef.current.currentTime, (Date.now() - startTimeRef.current) / 1000);
         storage.setProgress(video.bvid, videoRef.current.currentTime, videoRef.current.duration || 0, cidRef.current);
+      }
+      const v = videoRef.current;
+      if (!previewRef.current && v && !v.paused && video?.followMid) {
+        storage.setSeriesProgress(video, episodeRef.current, v.currentTime, v.duration);
       }
     }, 15000);
     return () => clearInterval(hb);

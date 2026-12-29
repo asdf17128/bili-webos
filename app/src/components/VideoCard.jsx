@@ -39,6 +39,7 @@ function cardBadge(video) {
     if (video.liveStatus === 2) return t('轮播');
     return t('直播');
   }
+  if (video.followedSeries) return video.isNew ? t('有更新') : video.cardBadge;
   return video.cardBadge || (video.isBangumi || video.badge === '番剧' ? t('番剧') : null);
 }
 
@@ -70,6 +71,7 @@ export const VideoCardView = React.memo(function VideoCardView({
   const localProgress = useSyncExternalStore(subscribeProgress, () => {
     // The continue-watching action targets an exact server part and time.
     if (!showProgress || resume) return 0;
+    if (video.followedSeries) return storage.getSeriesProgress(video);
     const entry = video.bvid && !video.isLive && storage.getProgress(video.bvid);
     return entry ? entry.progress / entry.duration : 0;
   });
@@ -78,7 +80,16 @@ export const VideoCardView = React.memo(function VideoCardView({
   const viewCount = video.stat?.view ?? video.play;
   const title = cleanTitle(video.title);
   const duration = video.duration;
-  const progress = localProgress || (video.progress > 0 && duration > 0 ? video.progress / duration : 0);
+  const overlayText = video.followedSeries ? video.updateText
+    : typeof duration === 'number' ? formatDuration(duration) : duration;
+  let caption = video.followedSeries ? video.progressText || t('未观看') : video.owner?.name;
+  if (video.followedSeries && localProgress) {
+    const n = localProgress.label;
+    const episode = /^\d+$/.test(n) ? t('第{n}话', { n }) : n;
+    const time = localProgress.last_time === -1 ? t('已看完') : formatDuration(localProgress.last_time);
+    caption = episode ? episode + ' · ' + time : time;
+  }
+  const progress = (video.followedSeries ? localProgress?.fraction : localProgress) || (video.progress > 0 && duration > 0 ? video.progress / duration : 0);
   const Tag = resume ? 'button' : 'div';
   const baseClass = resume ? 'resume-card' : 'video-card';
 
@@ -103,9 +114,9 @@ export const VideoCardView = React.memo(function VideoCardView({
         {!thumb && <span className="video-card-missing">{t('封面暂不可用')}</span>}
         {resume && <span className="resume-play"><Icon name="play" size={20} /></span>}
         {badgeText && <span className="video-card-live">{badgeText}</span>}
-        {!resume && !video.isLive && duration != null && duration !== '' && (
+        {!resume && !video.isLive && overlayText != null && overlayText !== '' && (
           <span className="video-card-duration">
-            {typeof duration === 'number' ? formatDuration(duration) : duration}
+            {overlayText}
           </span>
         )}
         {showProgress && progress > 0 && (
@@ -118,7 +129,7 @@ export const VideoCardView = React.memo(function VideoCardView({
           {t('看到 {time}', { time: formatDuration(video.progress) })}<Icon name="arrow" size={18} />
         </div> : <div className="video-card-meta">
           <div className="video-card-author">
-            {video.owner?.name && <span>{cleanTitle(video.owner.name)}</span>}
+            {caption && <span>{cleanTitle(caption)}</span>}
             {followed && <span className="followed-badge">{t('已关注')}</span>}
           </div>
           <div className="video-card-stats">
@@ -148,7 +159,8 @@ export default React.memo(function VideoCard({
 
   const { props, isFocused } = useFocusable({
     id: focusId, row, col, group, onSelect: handleSelect,
-    onLongPress: handleLongPress,
+    // A season has no UGC watch-later or creator action.
+    onLongPress: video.followedSeries ? undefined : handleLongPress,
     onNavigate,
   });
 

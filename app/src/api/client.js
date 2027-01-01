@@ -624,18 +624,18 @@ export async function danmakuStop() {
 
 // ============ Login ============
 
-export async function qrCodeGenerate() {
-  return smartFetch(PASSPORT_HOST, '/x/passport-login/web/qrcode/generate');
+export async function qrCodeGenerate(sessionGuard) {
+  return smartFetch(PASSPORT_HOST, '/x/passport-login/web/qrcode/generate', { sessionGuard });
 }
 
-export async function qrCodePoll(qrcodeKey) {
-  return smartFetch(PASSPORT_HOST, '/x/passport-login/web/qrcode/poll?qrcode_key=' + encodeURIComponent(qrcodeKey));
+export async function qrCodePoll(qrcodeKey, sessionGuard) {
+  return smartFetch(PASSPORT_HOST, '/x/passport-login/web/qrcode/poll?qrcode_key=' + encodeURIComponent(qrcodeKey), { sessionGuard });
 }
 
 // ============ User ============
 
-export async function getNavInfo() {
-  return apiFetch('/x/web-interface/nav');
+export async function getNavInfo(sessionGuard) {
+  return apiFetch('/x/web-interface/nav', {}, { sessionGuard });
 }
 
 // ============ Video ============

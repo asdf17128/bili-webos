@@ -5,7 +5,7 @@ let lastFailure = null;
 export function sanitizeLoginFailure(value) {
   const { stage, reason, code, ms } = value || {};
   if (!['generate', 'render', 'poll', 'scanned', 'confirm'].includes(stage)) return null;
-  if (!['api_error', 'invalid_response', 'network', 'timeout', 'unknown'].includes(reason)) return null;
+  if (!['api_error', 'invalid_response', 'network', 'timeout', 'expired', 'session_changed', 'missing_session', 'unknown'].includes(reason)) return null;
   const failure = { stage, reason };
   if (Number.isInteger(code) && Math.abs(code) <= 100000) failure.code = code;
   if (Number.isFinite(ms)) failure.ms = Math.max(0, Math.min(3600000, Math.round(ms)));

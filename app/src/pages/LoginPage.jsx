@@ -23,6 +23,16 @@ export default function LoginPage({ onLogin, onClose }) {
   useEffect(() => {
     let alive = true, timer;
     const started = Date.now();
+    const generation = storage.getAuthGeneration();
+    const initial = storage.getAuth() || {};
+    const matches = expected => {
+      const auth = storage.getAuth() || {};
+      return alive && generation === storage.getAuthGeneration() &&
+        auth.SESSDATA === expected.SESSDATA && auth.DedeUserID === expected.DedeUserID;
+    };
+    const guard = expected => () => {
+      if (!matches(expected)) throw new Error('Login session changed');
+    };
     clearLoginTrace();
     cancelContentFocus();
     setStatus('loading'); setSelected(0);
@@ -30,25 +40,38 @@ export default function LoginPage({ onLogin, onClose }) {
     const fail = (stage, reason, code) => {
       if (!alive) return;
       recordLoginFailure(stage, reason, code, Date.now() - started);
-      setStatus('error'); setSelected(0);
+      setStatus('error-' + stage); setSelected(0);
     };
 
-    // A successful poll alone does not prove the service retained the session.
-    // Use the confirmed profile for the sidebar, avoiding a second nav request.
-    const confirm = async refreshToken => {
-      let nav;
-      try { nav = await getNavInfo(); }
-      catch (error) { return fail('confirm', transportFailure(error)); }
-      if (!alive) return;
-      if (nav?.code !== 0 || nav.data?.isLogin !== true) return fail('confirm', apiFailure(nav?.code), nav?.code);
-      if (hasText(refreshToken)) storage.setAuth({ ...storage.getAuth(), refresh_token: refreshToken });
-      onLogin(nav.data);
+    // The phone has approved the code. Only recheck the new session, never
+    // poll a consumed QR again or accept the previous account's profile.
+    const confirm = refreshToken => {
+      const session = storage.getAuth() || {};
+      if (!hasText(session.SESSDATA) || !session.DedeUserID || session.SESSDATA === initial.SESSDATA) {
+        return fail('confirm', 'missing_session');
+      }
+      setStatus('confirming');
+      const check = async retry => {
+        if (!matches(session)) return fail('confirm', 'session_changed');
+        let nav, failure;
+        try { nav = await getNavInfo(guard(session)); }
+        catch (error) { failure = transportFailure(error); }
+        if (!matches(session)) return fail('confirm', 'session_changed');
+        const guest = nav?.code === -101 || (nav?.code === 0 && nav.data?.isLogin === false);
+        if (retry && (guest || failure === 'network')) return later(() => check(false), 1000);
+        if (nav?.code !== 0 || nav.data?.isLogin !== true) return fail('confirm', failure || apiFailure(nav?.code), nav?.code);
+        if (String(nav.data.mid) !== String(session.DedeUserID)) return fail('confirm', 'session_changed');
+        if (hasText(refreshToken)) storage.setAuth({ ...storage.getAuth(), refresh_token: refreshToken });
+        clearLoginTrace();
+        onLogin(nav.data);
+      };
+      check(true);
     };
 
     const generate = async () => {
       let res;
-      try { res = await qrCodeGenerate(); }
-      catch (error) { return fail('generate', transportFailure(error)); }
+      try { res = await qrCodeGenerate(guard(initial)); }
+      catch (error) { return fail('generate', matches(initial) ? transportFailure(error) : 'session_changed'); }
       if (!alive) return;
       if (res?.code !== 0 || !hasText(res.data?.url) || !hasText(res.data?.qrcode_key)) {
         return fail('generate', apiFailure(res?.code), res?.code);
@@ -63,12 +86,13 @@ export default function LoginPage({ onLogin, onClose }) {
       let invalid = 0, stage = 'poll';
       const poll = async () => {
         let result;
-        try { result = await qrCodePoll(res.data.qrcode_key); }
-        catch (error) { return fail(stage, transportFailure(error)); }
+        try { result = await qrCodePoll(res.data.qrcode_key, guard(initial)); }
+        catch (error) { return fail(stage, matches(initial) ? transportFailure(error) : 'session_changed'); }
         if (!alive) return;
         const code = result?.code === 0 ? result.data?.code : undefined;
         if (code === 0) return confirm(result.data.refresh_token);
         if (code === 86038) {
+          if (stage === 'scanned') recordLoginFailure(stage, 'expired', code, Date.now() - started);
           setStatus('expired');
           return later(generate, 1000);
         }
@@ -88,7 +112,8 @@ export default function LoginPage({ onLogin, onClose }) {
     return () => { alive = false; clearTimeout(timer); };
   }, [retry, onLogin]);
 
-  const actions = status === 'error'
+  const failed = status.startsWith('error-');
+  const actions = failed
     ? [{ label: t('重试'), run: () => setRetry(n => n + 1) }, { label: t('暂不登录'), run: onClose }]
     : [{ label: t('暂不登录'), run: onClose }];
   // Capture at the modal boundary so arrows, OK and the wheel cannot operate
@@ -110,7 +135,13 @@ export default function LoginPage({ onLogin, onClose }) {
 
   const text = {
     waiting: t('请使用哔哩哔哩手机客户端扫描二维码'), scanned: t('已扫描，请在手机上确认登录'),
-    expired: t('二维码已过期，正在刷新...'), error: t('登录失败，请重试'),
+    loading: t('正在获取二维码…'), confirming: t('正在确认登录，请稍候…'),
+    expired: t('二维码已过期，正在刷新...'),
+    'error-generate': t('无法获取二维码，请重试'),
+    'error-render': t('无法显示二维码，请重试'),
+    'error-poll': t('无法获取扫码状态，请重试'),
+    'error-scanned': t('已扫码，但未收到确认结果，请重试'),
+    'error-confirm': t('电视未能确认登录，请重新扫码'),
   };
   const showQr = status === 'waiting' || status === 'scanned';
   return <div className="login-page" role="dialog" aria-modal="true" aria-labelledby="login-title">
@@ -118,7 +149,7 @@ export default function LoginPage({ onLogin, onClose }) {
     <p className="login-subtitle">{t('扫码登录，同步你的关注与收藏')}</p>
     <div className="login-qr">
       <canvas ref={canvasRef} style={{ display: showQr ? 'block' : 'none' }} />
-      {!showQr && (status === 'error' ? <span className="login-qr-error">◇</span> : <div className="loading-spinner" />)}
+      {!showQr && (failed ? <span className="login-qr-error">◇</span> : <div className="loading-spinner" />)}
     </div>
     <div className="login-tip" role="status">{text[status] || text.waiting}</div>
     <div className="login-actions">{actions.map((action, index) => <button type="button" key={action.label}

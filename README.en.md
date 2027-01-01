@@ -39,15 +39,16 @@ Use BiliTV in **English, Español or 中文**. English and Spanish interfaces al
 
 *Video quality and availability depend on the source, your Bilibili account, your TV and your region.*
 
-## What’s new in 2.9.0
+## What’s new in 2.10.0
 
-- **Put your favorites first.** Open **Settings → Sidebar categories**. The left column shows your sidebar order. With the Magic Remote pointer, drag **Tech & gadgets** from the right to the top of the left column, then select **Save**.
-- **Use the directional pad.** Press **OK** on the left to pick up a category. Move it with ↑ ↓, press ← to put it first or → to hide it. Press **OK** to drop it. On the right, **OK** adds a category. After editing, press **Back** to jump to **Save**.
-- **Group identical comments.** Turn on **Settings → Danmaku settings → Merge repeated danmaku**. Repeated comments stay centered in their original row, with a count that grows from ×2 as more arrive. This option is off by default and works for videos, anime and live streams.
+- **Pick up where you left off.** Sign in and open **Me → My anime** or **My shows** to see new episodes and your progress. Press OK to resume, or start the next available episode if you finished the last one.
+- **Browse large collections.** A single press scrolls smoothly. Hold a direction or tap quickly to keep the list moving with the selection. You can still use the Magic Remote pointer and wheel with the scrollbar hidden.
+- **Preview a seek.** Holding left or right updates just the timeline and preview in 10-second steps. Press Back to cancel.
+- **Get clearer sign-in feedback.** QR sign-in shows which step failed and checks again if the session is missing after phone approval.
 
 Some older TVs still experience delayed controls during video playback. Investigation continues in [#34](https://github.com/asdf17128/bili-webos/issues/34).
 
-See the [full release notes](docs/releases/v2.9.0.md) and [changelog](CHANGELOG.md).
+See the [full release notes](docs/releases/v2.10.0.md) and [changelog](CHANGELOG.md).
 
 ## A closer look
 
@@ -97,7 +98,7 @@ Login information is stored on your TV and used to access your Bilibili account.
 
 [Report an issue](https://github.com/asdf17128/bili-webos/issues) · [Changelog](CHANGELOG.md) · [Development guide](docs/DEVELOPMENT.md) · [Test cases](docs/TESTCASES.md)
 
-See the [premium playback guide](docs/DOLBY_VISION.md) for quality and device limits, or the [home-network testing guide](docs/NETWORK-TESTING.md) for network troubleshooting. See the [changelog](CHANGELOG.md) and [2.9.0 validation report](docs/RELEASE-2.9.0.md) for release scope and verification limits. Some technical documents are in Chinese.
+See the [premium playback guide](docs/DOLBY_VISION.md) for quality and device limits, or the [home-network testing guide](docs/NETWORK-TESTING.md) for network troubleshooting. See the [changelog](CHANGELOG.md) and [2.10.0 validation report](docs/RELEASE-2.10.0.md) for release scope and verification limits. Some technical documents are in Chinese.
 
 [Premium badges and automatic quality](docs/MEMBER-EXPERIENCE.md) (Chinese documentation).
 

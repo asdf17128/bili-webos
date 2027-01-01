@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createControlTiming} from './controlTiming.js';
+import {createControlTiming, controlTrack, CONTROL_ACTION} from './controlTiming.js';
 test('control timings bound paired callbacks and separate timer from frame delay',()=>{
  let time=0;const frames=[],timers=[];const t=createControlTiming(()=>time,f=>frames.push(f),f=>timers.push(f));
  t.record('accept',2,false);t.handled(4,false);time=10;timers.shift()();time=1400;frames.shift()();
@@ -27,4 +27,29 @@ test('control timing includes the last accepted sample and freezes after the cap
       assert.equal(handlerMax, i < 120 ? 5 : 1500);
     }
   }
+});
+
+test('slow input keeps the action and track at dispatch, even through a quality change', () => {
+  let time = 0;
+  const frames = [], timers = [];
+  const timing = createControlTiming(() => time, fn => frames.push(fn), fn => timers.push(fn));
+  const track = controlTrack(80, { width: 1920, height: 960, frameRate: '30000/1001', codecs: 'avc1.640033', baseUrl: 'private' });
+  assert.deepEqual(track, { qn: 80, w: 1920, h: 960, fps: 30, codec: 7 });
+  const next = controlTrack(126, { width: 3840, height: 2160, frame_rate: '120' }, 'dvh1.08', true);
+  assert.equal(next.fps, 60);
+  assert.equal(next.codec, 12);
+  timing.record('accept', 1, false, CONTROL_ACTION.buttons, track);
+  time = 12; timers.shift()();
+  assert.equal(timing.snapshot().playing.action, undefined);
+  timing.record('repeat', 3, false, CONTROL_ACTION.seek, next);
+  time = 1500; frames.shift()();
+  const row = timing.snapshot().playing;
+  assert.equal(row.action, CONTROL_ACTION.buttons);
+  assert.equal(row.slowMs, 1500);
+  assert.equal(row.qn, 80);
+  assert.equal(row.h, 960);
+  timing.record('stale', 1800, false, CONTROL_ACTION.shelf, null);
+  assert.equal(timing.snapshot().playing.action, CONTROL_ACTION.shelf);
+  assert.equal(timing.snapshot().playing.qn, undefined);
+  assert.ok(Object.values(timing.snapshot().playing).every(Number.isFinite));
 });

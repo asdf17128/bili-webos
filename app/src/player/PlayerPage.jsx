@@ -6,7 +6,7 @@ import NerdInfo from './NerdInfo';
 import { requestedQuality } from '../utils/qualityPreference';
 import { positiveId } from '../utils/pgcIdentity';
 import Icon from '../components/Icon';
-import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useSyncExternalStore } from 'react';
 import './playerControls.css';
 import { getLibraryPage, getPlayUrl, getDanmaku, getDanmakuSegment, getVideoInfo, getPlayerV2, reportHeartbeat, getRelated, getUpVideos, getBangumiPlayUrl, getBangumiInfo, castReportProgress, castReportState, getVideoshot, getSubtitleBody, gtxTranslate, getReplies, getReplyReplies, tripleVideo, likeVideo, coinVideo, favVideo, getFavFoldersFor, getVideoRelation, getHtml5PlayUrl, mediaProxyBase, addToView, delToView } from '../api/client';
 import { nextPlaylistItem } from '../utils/library';
@@ -22,7 +22,7 @@ import { createStartupTrace } from './startupTrace';
 import { createQualitySwitchTrace } from './qualitySwitchTrace';
 import { logErr } from '../utils/errlog';
 
-import { formatDuration, formatTime, formatCount, QUALITY_MAP, cleanTitle, pickAigcText } from '../utils/format';
+import { formatTime, formatCount, QUALITY_MAP, cleanTitle, pickAigcText } from '../utils/format';
 import { storage } from '../utils/storage';
 import { setCustomKeyHandler } from '../hooks/useFocus';
 import { tripleNextRel, tripleNextStat, mergeServerRel } from './tripleState';
@@ -32,14 +32,14 @@ import { mark, markAfterPaint } from '../utils/perf';
 import { holdPrefetch } from '../utils/perfFlags';
 const perfNow = () => ((typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now());
 import TimedDanmakuLayer from './TimedDanmakuLayer';
-import PlayerTimeline from './PlayerTimeline';
+import PlayerTimeline, { PlayerScrubPreview } from './PlayerTimeline';
 import PlayerWallClock from './PlayerWallClock';
 import PlayerPrimaryControls, { PlayerControlToast } from './PlayerPrimaryControls';
-import { createControlFocus } from './controlFocus';
+import { createControlValue } from './controlValue';
 import { createRemoteRepeat } from './remoteRepeat';
 import { createProgressReporter } from './progressReporter';
 import { resolveFollowedEpisode, seriesPositionKey } from '../utils/followedSeries';
-import { controlTiming } from './controlTiming';
+import { controlTiming, controlTrack, CONTROL_ACTION } from './controlTiming';
 import PlayerRecommendationGrid from './PlayerRecommendationGrid';
 import SubtitleLayer from './SubtitleLayer';
 import { parseSubtitleBody, pickCueIndex, isAiLan, subtitleLanName, mtLanName, findZhTrack, matchTrackByLan, AI_LEAD } from './subtitles';
@@ -138,8 +138,6 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
     probeRequestsRef.current.forEach(xhr => xhr.abort());
     probeRequestsRef.current.clear();
   }, []);
-  const currentTime = videoRef.current?.currentTime || 0;
-  const [duration, setDuration] = useState(0);
   const [showControls, setShowControls] = useState(false);
   const [qualities, setQualities] = useState([]);
   const [currentQuality, setCurrentQuality] = useState(80);
@@ -214,12 +212,13 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
   // YouTube-style deferred seek (scrub): arrows move a GHOST playhead with a
   // time bubble + videoshot thumbnail; the video only jumps on OK or ~1s after
   // the last press. Held keys are rate-limited; every accepted move stays 10s.
-  const [scrubTarget, setScrubTarget] = useState(null); // seconds | null
-  const scrubTargetRef = useRef(null);
+  // Only entering and leaving selection affects subtitles and the rest of the
+  // player. Repeats update the timeline and the floating preview directly.
+  const [scrub] = useState(() => createControlValue(null));
+  const scrubbing = useSyncExternalStore(scrub.subscribe, () => scrub.getSnapshot() != null);
   const repeatGateRef = useRef(null);
   if (!repeatGateRef.current) repeatGateRef.current = createRemoteRepeat();
   const scrubPreviewTimerRef = useRef(null);
-  const [scrubPreviewTarget, setScrubPreviewTarget] = useState(null);
   const scrubTimerRef = useRef(null);
   const [videoshot, setVideoshot] = useState(null); // {images,xLen,yLen,w,h,index}
   // YouTube-style chapters (B站 view_points): [{from,to,content}] — segment
@@ -251,7 +250,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
   const commentDoneRef = useRef(false);
   // Focus: 'none' | 'controls' | 'quality' | 'tabs' | 'related' (=grid)
   const [focusArea, setFocusArea] = useState('none');
-  const [controlFocus] = useState(() => createControlFocus(PRIMARY_CONTROLS.indexOf('play')));
+  const [controlFocus] = useState(() => createControlValue(PRIMARY_CONTROLS.indexOf('play')));
   const [, renderFocusIdx] = useState(PRIMARY_CONTROLS.indexOf('play'));
   const focusIdx = controlFocus.getSnapshot();
   const setFocusIdx = useCallback(value => {
@@ -1425,7 +1424,8 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
                 : (QUALITY_MAP[selected.actualQn] || String(selected.actualQn)),
               audio: attempt.audioLabel,
             };
-            loadedStreamRef.current = { mpd, format, quality: selected.actualQn, representation, dash, audioKind: attempt.audioKind, route: routeState };
+            const track = controlTrack(selected.actualQn, representation, attempt.dolbyCodec, transform);
+            loadedStreamRef.current = { mpd, format, track, quality: selected.actualQn, representation, dash, audioKind: attempt.audioKind, route: routeState };
             setStreamFormat(format); setCurrentQuality(selected.actualQn);
             updatePlaybackReport({ quality: selected.actualQn, videoCodec: attempt.dolbyCodec || representation.codecs, audioCodec: attempt.audioCodec });
             return selected.actualQn;
@@ -1549,7 +1549,6 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
         const nextCurrentTime = videoRef.current.currentTime;
         const nextDuration = videoRef.current.duration || 0;
         danmakuLoaderRef.current?.update(nextCurrentTime, nextDuration, danmakuEnabledRef.current);
-        setDuration(nextDuration);
         castProgress.update(nextDuration, nextCurrentTime);
       }
     }, 500);
@@ -1726,15 +1725,13 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
   // ===== Scrub (deferred seek) =====
   const clearScrub = useCallback(() => {
     if (scrubTimerRef.current) { clearTimeout(scrubTimerRef.current); scrubTimerRef.current = null; }
-    scrubTargetRef.current = null;
     if (scrubPreviewTimerRef.current) clearTimeout(scrubPreviewTimerRef.current);
-    setScrubPreviewTarget(null);
-    setScrubTarget(null);
-  }, []);
+    scrub.set(null);
+  }, [scrub]);
 
   const commitScrubRef = useRef(null);
   const commitScrub = useCallback(() => {
-    const t = scrubTargetRef.current;
+    const t = scrub.getSnapshot()?.target;
     clearScrub();
     const v = videoRef.current;
     if (t != null && v && !isNaN(v.duration)) {
@@ -1746,23 +1743,26 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
     controlsTimer.current = setTimeout(() => {
       setShowControls(false); setShowRelated(false); setShowQuality(false);
     }, 1200);
-  }, [clearScrub]);
+  }, [clearScrub, scrub]);
   commitScrubRef.current = commitScrub;
 
   const scheduleScrubCommit = useCallback(function schedule() {
     if (scrubTimerRef.current) clearTimeout(scrubTimerRef.current);
     scrubTimerRef.current = setTimeout(() => {
-      if (scrubTargetRef.current == null) return;
+      if (scrub.getSnapshot() == null) return;
       if (repeatGateRef.current.isHeld()) { schedule(); return; }
       commitScrubRef.current?.();
     }, 1000);
-  }, []);
+  }, [scrub]);
   const scheduleScrubPreview = useCallback(() => {
     if (scrubPreviewTimerRef.current) clearTimeout(scrubPreviewTimerRef.current);
     scrubPreviewTimerRef.current = setTimeout(() => {
-      if (!repeatGateRef.current.isHeld()) setScrubPreviewTarget(scrubTargetRef.current);
+      const current = scrub.getSnapshot();
+      if (current && !current.preview && !repeatGateRef.current.isHeld()) {
+        scrub.set({ target: current.target, preview: true });
+      }
     }, 200);
-  }, []);
+  }, [scrub]);
   useEffect(() => () => {
     if (scrubPreviewTimerRef.current) clearTimeout(scrubPreviewTimerRef.current);
     if (scrubTimerRef.current) clearTimeout(scrubTimerRef.current);
@@ -1773,16 +1773,18 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
     const v = videoRef.current;
     if (!v || !v.duration || isNaN(v.duration)) return;
     const step = 10;
-    const base = scrubTargetRef.current != null ? scrubTargetRef.current : v.currentTime;
+    const current = scrub.getSnapshot();
+    const base = current ? current.target : v.currentTime;
     const target = Math.max(0, Math.min(v.duration - 1, base + dir * step));
-    scrubTargetRef.current = target;
-    setScrubTarget(target);
-    setShowControls(true);
-    setFocusArea('scrub');
+    if (!current || current.target !== target) scrub.set({ target, preview: false });
+    if (!current) {
+      setShowControls(true);
+      setFocusArea('scrub');
+    }
     if (controlsTimer.current) clearTimeout(controlsTimer.current); // don't auto-hide mid-scrub
     scheduleScrubPreview();
     scheduleScrubCommit();
-  }, [scheduleScrubPreview, scheduleScrubCommit]);
+  }, [scrub, scheduleScrubPreview, scheduleScrubCommit]);
 
   // Auto-hide controls
   const hideControlsLater = useCallback(() => {
@@ -2001,7 +2003,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
   useEffect(() => {
     const up = (e) => {
       repeatGateRef.current.release(e.key);
-      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && scrubTargetRef.current != null) {
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && scrub.getSnapshot() != null) {
         scheduleScrubPreview(); scheduleScrubCommit();
       }
       if (e.key !== 'Enter') return;
@@ -2011,7 +2013,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
     const blur = () => { repeatGateRef.current.release(); clearScrub(); };
     window.addEventListener('keyup', up); window.addEventListener('blur', blur);
     return () => { window.removeEventListener('keyup', up); window.removeEventListener('blur', blur); };
-  }, [endLikeHold, endRelHold, clearScrub, scheduleScrubPreview, scheduleScrubCommit]);
+  }, [scrub, endLikeHold, endRelHold, clearScrub, scheduleScrubPreview, scheduleScrubCommit]);
   useEffect(() => () => { if (holdRef.current.timer) clearTimeout(holdRef.current.timer); }, []);
 
   // Terminal playback UI owns input. Do not leave an action sheet in front
@@ -2491,6 +2493,13 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
   // ========== Keyboard handler ==========
   useEffect(() => {
     if (showDanmakuSettings) return;
+    const recordInput = (event, result, action) => {
+      const stamp = Number(event.timeStamp);
+      const age = stamp > 0 ? (stamp > 1e12 ? Date.now() : performance.now()) - stamp : NaN;
+      const track = loadingRef.current || pendingMediaLoads.current || nativeModeRef.current
+        ? null : loadedStreamRef.current?.track;
+      controlTiming.record(result, age, !!videoRef.current?.paused, action, track);
+    };
     const handleKey = (e) => {
       const focusIdx = controlFocus.getSnapshot();
       const mediaAction = mediaKeyAction(e);
@@ -2541,7 +2550,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
         e.preventDefault();
         e.stopPropagation();
 
-        if (scrubTargetRef.current != null) {
+        if (scrub.getSnapshot() != null) {
           // Scrubbing: back cancels the pending seek, keep watching
           pointerDismissedRef.current = true;
           clearScrub();
@@ -2581,11 +2590,10 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
       if (['none', 'scrub', 'controls'].includes(focusArea) && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         const now = performance.now(), wallNow = Date.now();
         const result = repeatGateRef.current.inspect(e, now, wallNow);
-        const stamp = Number(e.timeStamp);
-        controlTiming.record(result, stamp > 0 ? (stamp > 1e12 ? wallNow : now) - stamp : NaN, !!videoRef.current?.paused);
+        recordInput(e, result, focusArea === 'controls' ? CONTROL_ACTION.buttons : CONTROL_ACTION.seek);
         if (result !== 'accept') {
           e.preventDefault();
-          if (result === 'repeat' && scrubTargetRef.current != null) scheduleScrubCommit();
+          if (result === 'repeat' && scrub.getSnapshot() != null) scheduleScrubCommit();
           return true;
         }
       }
@@ -2894,16 +2902,13 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
       const shelf = (focusArea === 'controls' && e.key === 'ArrowDown') || (focusArea === 'tabs' && e.key === 'ArrowUp');
       if (!horizontal && !shelf) return handleKey(e);
       const started = performance.now(), paused = !!videoRef.current?.paused;
-      if (shelf) {
-        const stamp = Number(e.timeStamp);
-        controlTiming.record('accept', stamp > 0 ? (stamp > 1e12 ? Date.now() : started) - stamp : NaN, paused);
-      }
+      if (shelf) recordInput(e, 'accept', CONTROL_ACTION.shelf);
       try { return handleKey(e); }
       finally { controlTiming.handled(performance.now() - started, paused); }
     };
     setCustomKeyHandler(handler);
     return () => setCustomKeyHandler(null);
-  }, [showPlayerSettings, focusedSettingId, closePlayerSettings, returnToSettings, endLikeHold, showDanmakuSettings, focusArea, focusIdx, qualities, showControls, showQuality, showRelated, showSubPanel, showSpeedPanel, applySpeed, ended, endNextIn, relatedVideos, partsList, isMultiP, panelTab, upVideos, comments, loadUpVideos, loadComments, onBack, onPlayNext, openControls, hideControlsLater, openRelatedPanel, closeRelatedPanel, endRelHold, changeQuality, scrubBy, commitScrub, clearScrub, subTracks, subLan, subOptions, applySubOption, fetchSubBody, pressControl, startLikeHold, pressComment, showCommentRail, recoverable, errorAction, retryPlayback]);
+  }, [scrub, showPlayerSettings, focusedSettingId, closePlayerSettings, returnToSettings, endLikeHold, showDanmakuSettings, focusArea, focusIdx, qualities, showControls, showQuality, showRelated, showSubPanel, showSpeedPanel, applySpeed, ended, endNextIn, relatedVideos, partsList, isMultiP, panelTab, upVideos, comments, loadUpVideos, loadComments, onBack, onPlayNext, openControls, hideControlsLater, openRelatedPanel, closeRelatedPanel, endRelHold, changeQuality, scrubBy, commitScrub, clearScrub, subTracks, subLan, subOptions, applySubOption, fetchSubBody, pressControl, startLikeHold, pressComment, showCommentRail, recoverable, errorAction, retryPlayback]);
 
   const previewVideos = panelTab === 'parts' ? partsList : panelTab === 'up' ? upVideos : relatedVideos;
   // The preview intercepts clicks on the panel. Keep this callback stable
@@ -3169,7 +3174,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
       <TimedDanmakuLayer preserveOnAppend videoRef={videoRef} maskSource={maskSource} onMaskStatus={setMaskStatus} settings={danmakuSettings} danmakus={danmakus} enabled={danmakuEnabled} fontScale={danmakuScale} paused={!playing}
         mtRef={dmMtActive ? dmMtRef : null} />
 
-      <SubtitleLayer videoRef={videoRef} cues={subCues} enabled={subLan != null && !showRelated && scrubTarget == null}
+      <SubtitleLayer videoRef={videoRef} cues={subCues} enabled={subLan != null && !showRelated && !scrubbing}
         lead={(isAiLan(subLan) || subLan === 'x-mt') ? AI_LEAD : 0}
         liftPixels={showControls ? controlsGeometry.lift : 0} rightInset={showCommentRail ? RAIL_W : 0} fontScale={subtitleScale} />
 
@@ -3212,76 +3217,8 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
 
       {/* Scrub bubble (thumb + chapter + time) — rendered at the ROOT on purpose:
           .player-controls is overflow-y:auto, which clipped the bubble (#11). */}
-      {scrubTarget != null && duration > 0 && (() => {
-        const pct = Math.min(100, Math.max(0, (scrubTarget / duration) * 100));
-        const bubblePct = Math.min(88, Math.max(12, pct));
-        const delta = Math.round(scrubTarget - currentTime);
-        let thumb = null;
-        if (videoshot && scrubPreviewTarget === scrubTarget) {
-          const per = videoshot.xLen * videoshot.yLen;
-          const total = videoshot.images.length * per;
-          let f;
-          if (videoshot.index && videoshot.index.length > 1) {
-            f = 0;
-            while (f < videoshot.index.length - 1 && videoshot.index[f + 1] <= scrubTarget) f++;
-          } else {
-            f = Math.floor((scrubTarget / duration) * total);
-          }
-          f = Math.max(0, Math.min(total - 1, f));
-          const sheet = Math.floor(f / per), local = f % per;
-          const col = local % videoshot.xLen, row = Math.floor(local / videoshot.xLen);
-          // Frame size varies per video (160/480 wide). Cap upscaling at 1.5x —
-          // a 160px frame stretched to 320px is visibly mushy (#11); large
-          // 480px frames still downscale to a sharp 320px.
-          const topReserve = Math.max(120, controlsGeometry.topBarBottom + 24);
-          const SC = Math.min(320 / videoshot.w, 1.5, Math.max(48, window.innerHeight - controlsGeometry.previewBottom - topReserve) / videoshot.h);
-          thumb = {
-            url: proxyImgRaw(videoshot.images[sheet]),
-            w: Math.round(videoshot.w * SC), h: Math.round(videoshot.h * SC),
-            size: `${Math.round(videoshot.xLen * videoshot.w * SC)}px ${Math.round(videoshot.yLen * videoshot.h * SC)}px`,
-            pos: `-${Math.round(col * videoshot.w * SC)}px -${Math.round(row * videoshot.h * SC)}px`,
-          };
-        }
-        const ch = chapters.find(c => scrubTarget >= c.from && scrubTarget < c.to);
-        return (
-          <div className="player-scrub-preview" data-scrub-target={scrubTarget} style={{
-            position: 'absolute',
-            left: `calc(60px + ${bubblePct} * (100% - 120px) / 100)`,
-            bottom: controlsGeometry.previewBottom, transform: 'translateX(-50%)',
-            textAlign: 'center', pointerEvents: 'none', zIndex: 80,
-          }}>
-            {thumb && (
-              <div style={{
-                width: thumb.w, height: thumb.h,
-                backgroundImage: `url(${thumb.url})`,
-                backgroundSize: thumb.size, backgroundPosition: thumb.pos,
-                borderRadius: 8, border: '3px solid rgba(255,255,255,0.9)',
-                margin: '0 auto 8px', boxShadow: '0 4px 18px rgba(0,0,0,0.6)',
-              }} />
-            )}
-            {ch && (
-              <div style={{
-                fontSize: 18, color: '#fff', marginBottom: 6,
-                background: 'rgba(0,0,0,0.75)', padding: '3px 12px', borderRadius: 6,
-                display: 'inline-block', maxWidth: 360,
-                overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
-              }}>{titleMT(ch.content)}</div>
-            )}
-            <div>
-              <span style={{
-                fontSize: 28, color: '#fff', fontWeight: 700,
-                background: 'rgba(0,0,0,0.88)', padding: '8px 16px', borderRadius: 8,
-              }}>
-                {formatDuration(scrubTarget)}
-                <span style={{ color: 'var(--tv-accent)', marginLeft: 12, fontSize: 22 }}>
-                  {delta >= 0 ? `+${delta}s` : `${delta}s`}
-                </span>
-              </span>
-            </div>
-            <div className="player-scrub-hint">{t('松开后跳转 · 返回取消')}</div>
-          </div>
-        );
-      })()}
+      {scrubbing && <PlayerScrubPreview scrub={scrub} videoRef={videoRef} chapters={chapters}
+        videoshot={videoshot} controlsGeometry={controlsGeometry} proxyImgRaw={proxyImgRaw} />}
 
       {/* End screen (YouTube-TV style): dim + up-next autoplay card */}
       {ended && (
@@ -3361,7 +3298,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
       {/* Controls bar */}
       <div ref={controlsElRef} className={`player-controls player-controls-vod ${showCommentRail ? 'with-comment-rail' : ''} ${showRelated || previewVideos.length > 0 ? 'has-recommendations' : ''} ${showRelated ? 'recommendations-open' : ''} ${showControls ? '' : 'hidden'}`} style={showCommentRail ? { right: RAIL_W } : undefined}>
         <div className="player-control-deck">
-        <PlayerTimeline videoRef={videoRef} visible={showControls} chapters={chapters} scrubTarget={scrubTarget}
+        <PlayerTimeline videoRef={videoRef} visible={showControls} chapters={chapters} scrub={scrub}
           progressElRef={progressElRef} queueOrApplySeek={queueOrApplySeek} hideControlsLater={hideControlsLater} />
         <PlayerPrimaryControls controlFocus={controlFocus} focusArea={focusArea} CONTROLS={CONTROLS}
           rel={rel} stat={stat} commentCount={commentCount} inToView={inToView} engagementFeedback={engagementFeedback}

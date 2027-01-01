@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createControlFocus } from './controlFocus.js';
+import { createControlValue } from './controlValue.js';
 
 test('rapid functional focus moves use the latest index without waiting for parent rendering', () => {
-  const focus=createControlFocus(5), seen=[];
+  const focus=createControlValue(5), seen=[];
   const stop=focus.subscribe(()=>seen.push(focus.getSnapshot()));
   for(let i=0;i<20;i++) focus.set(previous=>(previous+1)%9);
   assert.equal(focus.getSnapshot(),7);
@@ -13,7 +13,7 @@ test('rapid functional focus moves use the latest index without waiting for pare
 });
 
 test('same focus is silent; independent players and subscribers stay isolated', () => {
-  const first=createControlFocus(5), second=createControlFocus(5);
+  const first=createControlValue(5), second=createControlValue(5);
   let a=0,b=0;
   const stop=first.subscribe(()=>a++);first.subscribe(()=>b++);
   first.set(5);assert.equal(a,0);assert.equal(b,0);

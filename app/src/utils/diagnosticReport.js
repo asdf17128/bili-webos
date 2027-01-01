@@ -141,6 +141,18 @@ export function buildDiagnosticReport({ version: appVersion, chromeMajor, nodeVe
         const value = number(controls[mode][key], 0, key.endsWith('Max') ? 60000 : 120);
         if (value !== null) row[key] = value;
       }
+      const sample = controls[mode];
+      const slowMs = number(sample.slowMs, 100, 60000);
+      const action = allowed(sample.action, [1, 2, 3], null);
+      if (slowMs !== null && action !== null) {
+        row.slowMs = slowMs;
+        row.action = ['buttons', 'seek', 'shelf'][action - 1];
+        for (const [key, max] of [['qn', 255], ['w', 8192], ['h', 8192], ['fps', 240]]) {
+          const value = number(sample[key], 1, max);
+          if (value !== null) row[key] = value;
+        }
+        if ([7, 12, 13].includes(sample.codec)) row.codec = { 7: 'avc', 12: 'hevc', 13: 'av1' }[sample.codec];
+      }
       report.controls[mode] = row;
     }
   }

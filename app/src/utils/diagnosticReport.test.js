@@ -152,3 +152,15 @@ test('preview and QR share the same rounded failure age at a time boundary', t =
   assert.match(text, /failure: wbi age=0s/);
   assert.equal(new URL(url).searchParams.get('body'), text);
 });
+
+test('slow controls export a fixed action and bounded DASH format, never metadata or arbitrary labels', () => {
+  const text = diagnosticReportText({ ...base, controls: {
+    playing: { keys: 2, slowMs: 1300, action: 2, qn: 80, w: 1920, h: 960, fps: 30, codec: 7, url: secret },
+    paused: { keys: 1, slowMs: 101, action: 3, w: Infinity, h: -1, qn: 888, fps: 1000, codec: secret },
+  }});
+  assert.match(text, /controls-playing: keys=2 slowMs=1300 action=seek qn=80 w=1920 h=960 fps=30 codec=avc/);
+  assert.match(text, /controls-paused: keys=1 slowMs=101 action=shelf(\n|$)/);
+  assert.doesNotMatch(text, /PRIVATE|Infinity|url=/);
+  const invalid = diagnosticReportText({ ...base, controls: { playing: { slowMs: 130, action: secret, codec: 7 } } });
+  assert.doesNotMatch(invalid, /slowMs|action=|PRIVATE|codec=/);
+});

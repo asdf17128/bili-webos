@@ -13,7 +13,7 @@ const baseline = process.argv.includes('--baseline');
 const output = process.env.CONTROLS_OUTPUT || '/tmp/bili-player-controls';
 await mkdir(output, { recursive: true });
 const reports = [];
-const sourcePaths = ['app/src/player/controlTiming.js', 'app/src/utils/diagnosticReport.js', 'app/src/components/DiagPanel.jsx', 'app/src/components/VideoCard.jsx', 'app/src/components/CardGrid.jsx', 'app/src/components/video-card.css', 'app/src/player/progressReporter.js', 'app/src/player/remoteRepeat.js', 'app/src/player/PlayerPrimaryControls.jsx', 'app/src/player/controlFocus.js', 'app/src/player/PlayerTimeline.jsx', 'app/src/player/PlayerWallClock.jsx', 'app/src/player/wallClock.js', 'app/src/player/PlayerRecommendationGrid.jsx', 'app/src/player/TimedDanmakuLayer.jsx', 'app/src/player/useMediaClock.js', 'app/src/player/PlayerPage.jsx', 'app/src/player/adjacentVideo.js', 'app/src/player/SubtitleLayer.jsx', 'app/src/player/playerControls.css', 'app/src/player/PlayerMoreControls.jsx', 'app/src/player/playerMoreControls.css', 'app/src/components/Icon.jsx', 'app/src/i18n/en.js', 'app/src/i18n/es.js', 'app/src/styles.css', 'app/src/tv-design.css', 'app/src/hooks/useAuthorFollowers.js', 'app/src/utils/authorFollowers.js'];
+const sourcePaths = ['app/src/player/controlTiming.js', 'app/src/utils/diagnosticReport.js', 'app/src/components/DiagPanel.jsx', 'app/src/components/VideoCard.jsx', 'app/src/components/CardGrid.jsx', 'app/src/components/video-card.css', 'app/src/player/progressReporter.js', 'app/src/player/remoteRepeat.js', 'app/src/player/PlayerPrimaryControls.jsx', 'app/src/player/controlValue.js', 'app/src/player/PlayerTimeline.jsx', 'app/src/player/PlayerWallClock.jsx', 'app/src/player/wallClock.js', 'app/src/player/PlayerRecommendationGrid.jsx', 'app/src/player/TimedDanmakuLayer.jsx', 'app/src/player/useMediaClock.js', 'app/src/player/PlayerPage.jsx', 'app/src/player/adjacentVideo.js', 'app/src/player/SubtitleLayer.jsx', 'app/src/player/playerControls.css', 'app/src/player/PlayerMoreControls.jsx', 'app/src/player/playerMoreControls.css', 'app/src/components/Icon.jsx', 'app/src/i18n/en.js', 'app/src/i18n/es.js', 'app/src/styles.css', 'app/src/tv-design.css', 'app/src/hooks/useAuthorFollowers.js', 'app/src/utils/authorFollowers.js'];
 const hashSources = () => Promise.all(sourcePaths.map(async path => [path, createHash('sha256').update(await readFile(path)).digest('hex')])).then(Object.fromEntries);
 const sources = await hashSources();
 if (process.env.CONTROLS_ANALYZE_ONLY) {
@@ -142,6 +142,12 @@ async function fixture(options = {}) {
     const request = route.request(), url = new URL(request.url());
     if (url.origin === viteOrigin) {
       if (url.pathname.includes('shaka-player')) return route.fulfill({ contentType: 'application/javascript', body: stub });
+      // Observe the exact instance the app loaded. After a Vite update its
+      // module URL includes ?t= and a new bare import would see empty counters.
+      if (url.pathname === '/src/player/controlTiming.js') {
+        const response = await route.fetch();
+        return route.fulfill({ response, body: (await response.text()) + '\nwindow.__timing = controlTiming;\n' });
+      }
       if (options.performance && /\/(PlayerPage|PlayerTimeline|PlayerRecommendationGrid)\.jsx$/.test(url.pathname)) {
         const response = await route.fetch();
         let body = await response.text();
@@ -400,6 +406,38 @@ for (const size of [{width:1920,height:1080,scale:1},{width:1280,height:720,scal
   assert.equal((await state(page)).probe.seeks.length,0);
 });
 
+await run('repeated seek updates only the time and preview, keeping the player idle', { performance: true, collection: 34, scrubSprites: true }, async ({ page, calls }) => {
+  await page.waitForTimeout(1100);
+  await page.keyboard.down('ArrowRight');
+  await page.locator('.player-scrub-preview').waitFor();
+  await page.waitForTimeout(300);
+  const read = () => page.evaluate(() => ({
+    renders: { ...window.__renderCounts },
+    preview: +document.querySelector('.player-scrub-preview').dataset.scrubTarget,
+    slider: +document.querySelector('.player-progress-bar').getAttribute('aria-valuenow'),
+  }));
+  const first = await read();
+  assert.ok(first.renders.PlayerPage > 0, 'the player counter is active');
+  await page.evaluate(() => { window.__renderCounts = {}; });
+  for (let i = 0; i < 12; i++) {
+    await page.keyboard.down('ArrowRight');
+    await page.waitForTimeout(150);
+  }
+  const last = await read();
+  assert.equal(last.preview, first.preview + 120);
+  assert.equal(last.slider, Math.floor(last.preview));
+  assert.ok(last.renders.PlayerTimeline >= 12);
+  assert.equal(last.renders.PlayerPage || 0, 0, 'held key repeats should not render the player');
+  assert.equal(last.renders.RecommendationCard || 0, 0);
+  assert.equal((calls.spriteRequests || []).length, 0);
+  await page.keyboard.up('ArrowRight');
+  await page.waitForTimeout(300);
+  assert.equal((calls.spriteRequests || []).length, 1);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.player-scrub-preview').count(), 0);
+  assert.equal((await state(page)).probe.seeks.length, 0);
+});
+
 await run('held seek defers media and sprite loads until release', {scrubSprites:true}, async f => {
   const page=f.page;
   await page.keyboard.press('Enter');
@@ -535,7 +573,7 @@ await run('control timing separates playing and paused input without private dat
   await page.keyboard.press('ArrowRight');await page.waitForTimeout(100);
   await page.evaluate(()=>document.querySelector('video').pause());
   await page.keyboard.press('ArrowLeft');await page.waitForTimeout(100);
-  const samples=await page.evaluate(async()=> (await import('/src/player/controlTiming.js')).controlTiming.snapshot());
+  const samples=await page.evaluate(()=>window.__timing.snapshot());
   assert.ok(samples.playing.keys>=1);assert.ok(samples.paused.keys>=1);
   assert.ok(samples.playing.frames>=1&&samples.paused.frames>=1);
   assert.ok(samples.playing.timers>=1&&samples.paused.timers>=1);
@@ -557,18 +595,19 @@ await run('compact danmaku spacing persists and restores remote navigation', {},
 
 await run('scheduling diagnostic detects queued work separately from handler time', {}, async f=>{
  const page=f.page;await openControls(page);await page.waitForTimeout(500);
- await page.evaluate(async()=>{
-  (await import('/src/player/controlTiming.js')).controlTiming.reset();
+ await page.evaluate(()=>{
+  window.__timing.reset();
   window.addEventListener('keydown',()=>{
-    Promise.resolve().then(()=>{const until=performance.now()+100;while(performance.now()<until){};});
+    Promise.resolve().then(()=>{const until=performance.now()+140;while(performance.now()<until){};});
   },{once:true});
  });
  await page.keyboard.press('ArrowRight');await page.waitForTimeout(250);
- const sample=await page.evaluate(async()=>(await import('/src/player/controlTiming.js')).controlTiming.snapshot().playing);
+ const sample=await page.evaluate(()=>window.__timing.snapshot().playing);
+ assert.equal(sample.action,1,'slow playback control is labeled as button navigation');
  assert.ok(sample.timerMax>=80,'timer sees deliberately queued main-thread work');
  assert.ok(sample.frameMax>=80,'frame sees deliberately queued main-thread work');
  assert.ok(sample.handlerMax<sample.timerMax,'queued microtask is not attributed to synchronous key handler');
- f.checkpoints={syntheticBlockMs:100,sample};
+ f.checkpoints={syntheticBlockMs:140,sample};
 });
 
 await run('performance budget continuous controls', {}, async f => {
@@ -1185,8 +1224,7 @@ if (!baseline) {
   // Measure the exact Down / Up / Down path, separately from left/right navigation.
   await run('large collection opens and closes without rebuilding cards', { collection: 902, performance: true }, async ({ page }) => {
     await openControls(page);
-    const count = await page.evaluate(async () => {
-      window.__timing = (await import('/src/player/controlTiming.js')).controlTiming;
+    const count = await page.evaluate(() => {
       window.__timing.reset();
       const cards = [...document.querySelectorAll('.related-card')];
       window.__firstRows = cards.slice(0, 8);

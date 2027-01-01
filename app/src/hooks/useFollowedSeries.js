@@ -35,9 +35,12 @@ export default function useFollowedSeries(mid, type, cols) {
 
   useEffect(() => {
     if (!type || current.loading || current.error || !current.hasMore || !current.items.length) return;
+    // Hovering the footer must not fetch the next page and unmount the
+    // focused Load more button before the viewer can click it.
+    const lastCardRow = Math.ceil(current.items.length / cols);
     return onFocusChange(id => {
       const match = id?.match(/^content-(\d+)-/);
-      if (match && +match[1] > 0 && (+match[1] + 1) * cols >= current.items.length) load();
+      if (match && +match[1] === lastCardRow) load();
     });
   }, [current, type, cols, load]);
 

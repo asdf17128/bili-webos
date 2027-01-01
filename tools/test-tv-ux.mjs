@@ -1702,15 +1702,30 @@ await test('followed series: pointer switches to drama and a late anime response
   assert.equal(await page.locator('.library-page .video-card-title').first().innerText(), '电视剧0');
   assert.match(await page.locator('.library-page .fav-chip-active').innerText(), /追剧/);
 }, { auth: true, delayAnime: true });
-await test('followed series: OK during a slow first load enters the first card on arrival', async ({ page, calls }) => {
+for (const key of ['Enter', 'ArrowDown']) {
+  await test('followed series: ' + key + ' during a slow first load enters the first card on arrival', async ({ page, calls }) => {
+    const started = page.waitForRequest('**/space/bangumi/follow/list?**');
+    await focusAnime(page);
+    await started;
+    await page.keyboard.press(key);
+    calls.releaseAnime();
+    await page.locator('.library-page .video-card.focused').waitFor();
+    assert.equal(await focused(page), 'content-1-0');
+  }, { auth: true, delayAnime: true });
+}
+await test('followed series: pending Down ends on retry after a failed first page', async ({ page, calls }) => {
   const started = page.waitForRequest('**/space/bangumi/follow/list?**');
   await focusAnime(page);
   await started;
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowDown');
   calls.releaseAnime();
-  await page.locator('.library-page .video-card.focused').waitFor();
-  assert.equal(await focused(page), 'content-1-0');
-}, { auth: true, delayAnime: true });
+  await page.locator('.library-page .tv-action.focused').waitFor();
+  assert.equal(calls.series.length, 1);
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowRight');
+  await page.getByText('电视剧0', { exact: true }).waitFor();
+  assert.equal(await focused(page), 'content-0-3');
+}, { auth: true, delayAnime: true, failSeriesPage: 1 });
 await test('followed series: empty anime list keeps drama one key away', async ({ page }) => {
   await focusAnime(page);
   await page.locator('.library-page').getByText(/暂无.*追番|还没.*追番/).first().waitFor();
@@ -1745,6 +1760,21 @@ await test('followed series: a failed second page keeps existing cards and retri
   assert.equal(await focused(page), 'content-' + rows + '-0');
   assert.deepEqual(calls.series.map(q => q.pn), [1, 2, 2]);
 }, { auth: true, cols: 4, moreSeries: true, failSeriesPage: 2 });
+await test('followed series: pointer hovers Load more without losing focus and clicks to append once', async ({ page, calls }) => {
+  await focusAnime(page);
+  const more = page.locator('.library-next button');
+  await more.hover();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const { ps } = calls.series[0], rows = Math.ceil(ps / 4);
+  assert.equal(await focused(page), 'content-' + (rows + 1) + '-0');
+  assert.equal(calls.series.length, 1, 'only card rows trigger prefetch');
+  await more.click();
+  await page.locator('.library-page .video-card').nth(ps).waitFor();
+  assert.deepEqual(calls.series.map(q => q.pn), [1, 2]);
+  assert.equal(await focused(page), 'content-' + rows + '-0');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await focused(page), 'content-' + (rows + 1) + '-0');
+}, { auth: true, cols: 4, moreSeries: true });
 await test('followed series: paging appends once, deduplicates adjacent pages and stops at the total', async ({ page, calls }) => {
   await focusAnime(page);
   const cards = page.locator('.library-page .video-card');

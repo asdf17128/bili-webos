@@ -12,11 +12,11 @@ import { t } from '../i18n';
 
 // Focus selects a tab. Down/OK always enter the first card, even if there
 // are fewer columns than tabs. Up from the grid returns to the selected tab.
-function TabChip({ label, idx, active, onSelect }) {
+function TabChip({ label, idx, active, onSelect, entryTarget }) {
   // Preserve the focus manager’s .focused class when React changes the active tab.
   const { props, isFocused } = useFocusable({
     id: `content-0-${idx}`, row: 0, col: idx, group: 'content', onSelect,
-    onNavigate: dir => dir === 'down' ? 'content-1-0' : null,
+    onNavigate: dir => dir === 'down' ? entryTarget() : null,
   });
   return (
     <div {...props} role="tab" aria-selected={active}
@@ -105,12 +105,15 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
     if (library.current) library.current.scrollTop = 0;
   }, [tab]);
 
-  // Remember an early OK during the first load. A tab change, Back or
+  // Remember an early Down or OK during the first load. A tab change, Back or
   // pointer move cancels it so late data cannot steal focus.
+  const entryTarget = () => {
+    if (busy && !list.length) pendingEntry.current = selectedTab;
+    return 'content-1-0';
+  };
   const enterList = idx => {
     if (idx !== tab) { setTab(idx); return; }
-    if (busy && !list.length) pendingEntry.current = selectedTab;
-    else setFocus('content-1-0');
+    setFocus(entryTarget());
   };
   React.useLayoutEffect(() => {
     if (!pendingEntry.current || busy) return;
@@ -257,7 +260,7 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
       {user && (
         <div className="library-filters" role="tablist">
           {tabs.map((label, idx) => <TabChip key={label} label={label} idx={idx}
-            active={tab === idx} onSelect={() => enterList(idx)} />)}
+            active={tab === idx} onSelect={() => enterList(idx)} entryTarget={entryTarget} />)}
         </div>
       )}
       {!user && <div style={{ fontSize: 'calc(20px * var(--ui-scale))', color: '#aaa', margin: '18px 0 14px' }}>{t('最近观看')}</div>}

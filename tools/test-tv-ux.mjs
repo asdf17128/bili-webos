@@ -1743,6 +1743,11 @@ await test('followed series: network failures offer a retry in the selected tab'
   await page.getByText('番剧0', { exact:true }).waitFor();
   assert.deepEqual(calls.series.map(q => [q.type, q.pn]), [[1,1],[1,1]]);
   assert.match(await page.locator('.library-page .fav-chip-active').innerText(), /追番/);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await focused(page), 'content-1-0');
+  await page.locator('.library-page .video-card').nth(1).hover();
+  assert.equal(await focused(page), 'content-1-1');
+  await page.keyboard.press('ArrowLeft');
   assert.equal(await focused(page), 'content-1-0');
 }, { auth: true, failSeriesPage: 1 });
 await test('followed series: a failed second page keeps existing cards and retries the same page by remote', async ({ page, calls }) => {
@@ -1844,7 +1849,7 @@ for (const cols of [2, 3, 4]) for (const [sizeIndex, scale] of [1, 1.12, 1.25].e
       await page.evaluate(() => document.fonts.ready);
       const metrics = await page.locator(selector).evaluate(el => {
         const cards = Array.from(el.querySelectorAll('.video-card'));
-        return { columns: getComputedStyle(el).gridTemplateColumns.split(' ').length,
+        return { columns: cards.filter(card => card.offsetTop === cards[0].offsetTop).length,
           title: parseFloat(getComputedStyle(cards[0].querySelector('.video-card-title')).fontSize),
           meta: parseFloat(getComputedStyle(cards[0].querySelector('.video-card-meta')).fontSize),
           clipped: cards.some(c => c.querySelector('.video-card-info').scrollHeight > c.querySelector('.video-card-info').clientHeight) };

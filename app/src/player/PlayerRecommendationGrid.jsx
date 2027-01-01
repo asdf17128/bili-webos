@@ -30,7 +30,7 @@ const COLS = 4;
 const BUFFER = 2;
 const ROWS = 2 + 2 * BUFFER;
 
-function jumpTo(viewport, top) {
+export function jumpTo(viewport, top) {
   const previous = viewport.style.scrollBehavior;
   viewport.style.scrollBehavior = 'auto';
   viewport.scrollTop = top;

@@ -1280,6 +1280,36 @@ if (!baseline) {
     await playCollectionItem(page, 122, () => page.keyboard.press('Enter'));
   });
 
+  for (const input of ['held-key', 'rapid-tap']) await run('large collection keeps each ' + input + ' target in view without waiting for smooth scrolling', { collection: 902 }, async ({ page }) => {
+    await openControls(page);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await focusedCard(page, 0);
+    await page.waitForTimeout(450); // Let the shelf finish opening.
+    let index = 0;
+    for (const [key, delta] of [['ArrowDown', 4], ['ArrowUp', -4]]) {
+      try {
+        for (let step = 0; step < 12; step++) {
+          if (input === 'held-key') await page.keyboard.down(key);
+          else await page.keyboard.press(key);
+          index += delta;
+          if (!step) continue; // The first keydown is a single tap.
+          const target = await page.evaluate(async () => {
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const el = document.querySelector('.related-card.focused');
+            const card = el.getBoundingClientRect();
+            const shelf = document.querySelector('.player-related-scroll').getBoundingClientRect();
+            return { index: Number(el.dataset.shelfIndex), clipped: Math.max(0, shelf.top - card.top, card.bottom - shelf.bottom) };
+          });
+          assert.equal(target.index, index);
+          assert.ok(target.clipped <= 1, key + ' ' + JSON.stringify(target));
+        }
+      } finally {
+        if (input === 'held-key') await page.keyboard.up(key);
+      }
+    }
+  });
+
   await run('large collection keeps the same row when the comment rail changes card width', { collection: 902 }, async ({ page }) => {
     await openControls(page);
     await page.keyboard.press('ArrowDown');
@@ -1354,6 +1384,8 @@ if (!baseline) {
   for (const input of ['remote', 'wheel']) await run('recommendation row scrolling animates ' + input, {}, async f => {
     await openControls(f.page); await f.page.keyboard.press('ArrowDown'); await f.page.waitForTimeout(450);
     await f.page.keyboard.press('ArrowDown'); await f.page.keyboard.press('ArrowDown');
+    // Finish the setup burst before measuring an isolated row movement.
+    await f.page.waitForTimeout(300);
     await f.page.evaluate(() => {
       window.__rowPositions=[]; const start=performance.now();
       const sample=()=>{window.__rowPositions.push(document.querySelector('.player-related-scroll').scrollTop);if(performance.now()-start<700)requestAnimationFrame(sample);};requestAnimationFrame(sample);

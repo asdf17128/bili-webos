@@ -7,7 +7,7 @@ import { getHistory, getLiveRoomInfo, mediaProxyBase, getToView } from '../api/c
 import VideoCard from '../components/VideoCard';
 import PageState, { FocusButton, GridSkeleton } from '../components/PageState';
 import useFollowedSeries from '../hooks/useFollowedSeries';
-import { useFocusable, setFocus, onFocusChange, getCurrentFocusId } from '../hooks/useFocus';
+import { useFocusable, setFocus, onFocusChange, getCurrentFocusId, claimRemoteFocus } from '../hooks/useFocus';
 import { t } from '../i18n';
 
 // Focus selects a tab. Down/OK always enter the first card, even if there
@@ -122,6 +122,8 @@ export default function SettingsPage({ user, onPlayVideo, onRequestLogin }) {
   }, [busy, selectedTab]);
 
   const retry = () => {
+    // Replacing the button under a stationary cursor must not move focus to another card.
+    claimRemoteFocus();
     if (list.length) setFocus('content-' + Math.ceil(list.length / cols) + '-0');
     else {
       setFocus(selectedTab);

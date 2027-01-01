@@ -40,7 +40,7 @@ import { createRemoteRepeat } from './remoteRepeat';
 import { createProgressReporter } from './progressReporter';
 import { resolveFollowedEpisode, seriesPositionKey } from '../utils/followedSeries';
 import { controlTiming, controlTrack, CONTROL_ACTION } from './controlTiming';
-import PlayerRecommendationGrid from './PlayerRecommendationGrid';
+import PlayerRecommendationGrid, { jumpTo } from './PlayerRecommendationGrid';
 import SubtitleLayer from './SubtitleLayer';
 import { parseSubtitleBody, pickCueIndex, isAiLan, subtitleLanName, mtLanName, findZhTrack, matchTrackByLan, AI_LEAD } from './subtitles';
 import { translateCues } from './subTranslate';
@@ -261,6 +261,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
   const controlsTimer = useRef(null);
   const topBarElRef = useRef(null), controlsElRef = useRef(null), progressElRef = useRef(null);
   const shelfGestureUntilRef = useRef(0);
+  const lastShelfKeyAt = useRef(-Infinity);
   const shelfWheelRef = useRef({ at: 0, target: 0, direction: 0, delta: 0 });
   const controlsPinnedRef = useRef(false), lastControlRef = useRef('play');
   const [controlsGeometry, setControlsGeometry] = useState({ lift: 190, progressBottom: 104, previewBottom: 220, topBarBottom: 0 });
@@ -2758,7 +2759,12 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
 
       // Scroll the focused related card into view
       function scrollRelatedIntoView(idx) {
-        setTimeout(() => {
+        // Keep single taps smooth. Restarting a smooth scroll on every repeat
+        // can leave the focused card several rows outside the viewport.
+        const now = performance.now();
+        const fast = panelTab !== 'comments' && (e.repeat || now - lastShelfKeyAt.current < 200);
+        lastShelfKeyAt.current = now;
+        const move = () => {
           if (panelTab === 'comments') {
             document.querySelectorAll('.comment-card')[idx]?.scrollIntoView({ block: 'nearest' });
             return;
@@ -2773,9 +2779,12 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
           const bottom = top + box.height + 10;
           const target = top < list.scrollTop ? top
             : bottom > list.scrollTop + list.clientHeight ? bottom - list.clientHeight : list.scrollTop;
-          if (typeof list.scrollTo === 'function') list.scrollTo({ top: Math.max(0, target) });
+          if (fast) jumpTo(list, Math.max(0, target));
+          else if (typeof list.scrollTo === 'function') list.scrollTo({ top: Math.max(0, target) });
           else list.scrollTop = Math.max(0, target);
-        }, 30);
+        };
+        if (fast) requestAnimationFrame(move);
+        else setTimeout(move, 30);
       }
 
       // === 评论竖栏 ===

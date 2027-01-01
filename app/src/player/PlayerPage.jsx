@@ -108,7 +108,6 @@ export default function RecoverablePlayer(props) {
     onRetry={retry} isRetry={!!attempt.video} autoRetryDelay={attempt.used < 2 ? 8000 * (attempt.used + 1) : 0} />;
 }
 
-const EPISODE_BATCH = 60;
 const episodeId = ep => positiveId(ep?.id) || positiveId(ep?.ep_id);
 
 const PRIMARY_CONTROLS = ['like', 'coin', 'fav', 'later', 'prev', 'play', 'next', 'comments', 'settings'];
@@ -202,7 +201,6 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
   const retryingRef = useRef(false);
   const [ended, setEnded] = useState(false);
   const [relatedVideos, setRelatedVideos] = useState([]);
-  const [episodeLimit, setEpisodeLimit] = useState(EPISODE_BATCH);
   const episodeRef = useRef(null);
   // Multi-part (分P) videos: the parts replace 相关推荐 with a 选集 list, and
   // playing one auto-advances to the next part on end (#11).
@@ -2760,7 +2758,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
           // Scroll only the grid. scrollIntoView can also move the clipped
           // player ancestor while the whole shelf is translated off-screen.
           const list = document.querySelector('.player-controls.recommendations-open .player-related-scroll');
-          const card = list?.querySelectorAll('.related-card')[idx];
+          const card = list?.querySelector(`[data-shelf-index="${idx}"].focused`);
           if (!card) return;
           const box = card.getBoundingClientRect(), viewport = list.getBoundingClientRect();
           const top = box.top - viewport.top + list.scrollTop - 5;
@@ -2853,14 +2851,14 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
         }
         if (e.key === 'ArrowDown') {
           e.preventDefault();
-          const nextIdx = focusIdx + RCOLS;
-          if (nextIdx < gridList.length) {
+          const nextIdx = Math.min(focusIdx + RCOLS, gridList.length - 1);
+          if (Math.floor(nextIdx / RCOLS) > Math.floor(focusIdx / RCOLS)) {
             setFocusIdx(nextIdx);
             scrollRelatedIntoView(nextIdx);
           } else {
             if (isComments) loadComments(false);
             else if (panelTab === 'up') loadUpVideos(false);
-            else loadMoreRelated();
+            else if (panelTab === 'related') loadMoreRelated();
           }
           return true;
         }
@@ -2892,9 +2890,14 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
     };
 
     const handler = e => {
-      const measured = ['none', 'scrub', 'controls'].includes(focusArea) && (e.key === 'ArrowLeft' || e.key === 'ArrowRight');
-      if (!measured) return handleKey(e);
+      const horizontal = ['none', 'scrub', 'controls'].includes(focusArea) && (e.key === 'ArrowLeft' || e.key === 'ArrowRight');
+      const shelf = (focusArea === 'controls' && e.key === 'ArrowDown') || (focusArea === 'tabs' && e.key === 'ArrowUp');
+      if (!horizontal && !shelf) return handleKey(e);
       const started = performance.now(), paused = !!videoRef.current?.paused;
+      if (shelf) {
+        const stamp = Number(e.timeStamp);
+        controlTiming.record('accept', stamp > 0 ? (stamp > 1e12 ? Date.now() : started) - stamp : NaN, paused);
+      }
       try { return handleKey(e); }
       finally { controlTiming.handled(performance.now() - started, paused); }
     };
@@ -2903,18 +2906,11 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
   }, [showPlayerSettings, focusedSettingId, closePlayerSettings, returnToSettings, endLikeHold, showDanmakuSettings, focusArea, focusIdx, qualities, showControls, showQuality, showRelated, showSubPanel, showSpeedPanel, applySpeed, ended, endNextIn, relatedVideos, partsList, isMultiP, panelTab, upVideos, comments, loadUpVideos, loadComments, onBack, onPlayNext, openControls, hideControlsLater, openRelatedPanel, closeRelatedPanel, endRelHold, changeQuality, scrubBy, commitScrub, clearScrub, subTracks, subLan, subOptions, applySubOption, fetchSubBody, pressControl, startLikeHold, pressComment, showCommentRail, recoverable, errorAction, retryPlayback]);
 
   const previewVideos = panelTab === 'parts' ? partsList : panelTab === 'up' ? upVideos : relatedVideos;
-  // Keep the whole season for transport controls. Mount the next batch of
-  // cards only when the remote or wheel reaches the last two visible rows.
-  const shelfVideos = React.useMemo(() => panelTab === 'related' && previewVideos[0]?.isBangumi
-    ? previewVideos.slice(0, episodeLimit) : previewVideos, [previewVideos, panelTab, episodeLimit]);
-  useEffect(() => {
-    if (focusArea === 'related' && shelfVideos.length < previewVideos.length && focusIdx >= episodeLimit - 8) {
-      setEpisodeLimit(n => n + EPISODE_BATCH);
-    }
-  }, [focusArea, focusIdx, shelfVideos.length, previewVideos.length, episodeLimit]);
+  // The preview intercepts clicks on the panel. Keep this callback stable
+  // across expand/collapse so the visible cards also skip reconciliation.
   const chooseRecommendation = useCallback(rv => {
-    if (showRelated) onPlayNext?.(panelTab === 'parts' ? playPart(rv) : rv);
-  }, [showRelated, onPlayNext, panelTab]);
+    onPlayNext?.(panelTab === 'parts' ? playPart(rv) : rv);
+  }, [onPlayNext, panelTab]);
   const hoverRecommendation = useCallback(i => {
     setFocusArea('related'); setFocusIdx(i);
     if (controlsTimer.current) clearTimeout(controlsTimer.current);
@@ -2922,43 +2918,24 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
   controlsPinnedRef.current = engagementFeedback?.state === 'pending' || adjacentBusy || showPlayerSettings || showDanmakuSettings || ended || showRelated || showQuality || showSubPanel || showSpeedPanel
     || showCommentRail || focusArea === 'scrub';
   if (focusArea === 'controls' && CONTROLS[focusIdx]) lastControlRef.current = CONTROLS[focusIdx];
-  // Size the viewport from full-sized shared cards, never compress the cards
-  // to fit the old deck. Layout measurements run only on content/size changes;
-  // the expand animation itself remains transform-only.
-  useLayoutEffect(() => {
-    const el = controlsElRef.current;
-    const grid = el?.querySelector('.related-grid');
-    const card = grid?.querySelector('.related-card');
-    if (!card) return;
-    const measure = () => {
-      const gap = parseFloat(getComputedStyle(grid).rowGap) || 24;
-      const height = `${card.offsetHeight * 2 + gap + 20}px`;
-      if (el.style.getPropertyValue('--shelf-height') !== height) el.style.setProperty('--shelf-height', height);
-    };
-    measure();
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null;
-    observer?.observe(card);
-    window.addEventListener('resize', measure);
-    return () => { observer?.disconnect(); window.removeEventListener('resize', measure); };
-  }, [previewVideos.length, previewVideos[0], panelTab, showCommentRail]);
   // CSS determines the shelf height (including wrapped controls). Measure only
   // layout-changing states, not each playback tick, and keep captions/previews
   // above the real shelf at 720p as well as the TV's 1080p layout.
   useLayoutEffect(() => {
     const measure = () => {
       const el = controlsElRef.current, progressEl = progressElRef.current;
-      if (!showControls || !el || !progressEl) return;
+      if (!showControls || showRelated || !el || !progressEl) return;
       const page = el.closest('.player-page').getBoundingClientRect(), box = el.getBoundingClientRect();
       const shelf = el.querySelector('.player-related-scroll');
       const css = shelf && getComputedStyle(shelf);
       // The grid keeps a constant two-row layout. Only the whole shelf moves;
       // anchors target its resting position, with no React work per frame.
-      const targetTranslate = shelf && !showRelated
+      const targetTranslate = shelf
         ? shelf.getBoundingClientRect().height - parseFloat(css.getPropertyValue('--preview-height')) : 0;
       const remaining = box.top - (page.top + el.offsetTop + targetTranslate);
       const deckTopEl = el.querySelector('.player-timeline-meta') || progressEl || el;
       const topEl = topBarElRef.current;
-      const topBarBottom = topEl && showControls && !showRelated
+      const topBarBottom = topEl
         ? Math.max(0, topEl.getBoundingClientRect().bottom - page.top)
         : 0;
       const next = {
@@ -3009,16 +2986,20 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
         if (now - previous.at < 140) return;
         const card = list.querySelector('.related-card');
         if (!card) return;
-        const stride = card.offsetHeight + (parseFloat(getComputedStyle(card.parentElement).rowGap) || 24);
+        const stride = parseFloat(card.parentElement.style.getPropertyValue('--shelf-stride'));
+        if (!stride) return;
         const maximum = Math.max(0, list.scrollHeight - list.clientHeight);
         const base = continuing ? previous.target : list.scrollTop;
-        const target = Math.max(0, Math.min(maximum, base + direction * stride));
+        // scrollTop is rounded on TV. Step by row so reversing a fractional
+        // stride (e.g. 314.5px at 720p) lands exactly at zero.
+        const nextRow = Math.max(0, Math.round(base / stride) + direction);
+        const target = Math.min(maximum, nextRow * stride);
         shelfWheelRef.current = { at: now, inputAt: now, target, direction, delta: 0 };
         const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
         if (typeof list.scrollTo === 'function') list.scrollTo({ top: target, behavior: reduced ? 'auto' : 'smooth' });
         else list.scrollTop = target;
         setFocusArea('related');
-        setFocusIdx(Math.min(list.querySelectorAll('.related-card').length - 1, Math.floor(target / stride) * 4));
+        setFocusIdx(Math.min(previewVideos.length - 1, Math.round(target / stride) * 4));
         if (direction > 0 && target >= maximum - 2) {
           if (panelTab === 'up') loadUpVideos(false);
           else if (panelTab === 'related') loadMoreRelated();
@@ -3027,7 +3008,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
     };
     el.addEventListener('wheel', wheel, { passive: false });
     return () => el.removeEventListener('wheel', wheel);
-  }, [showPlayerSettings, showDanmakuSettings, showControls, showRelated, showQuality, showSubPanel, showSpeedPanel, openRelatedPanel, closeRelatedPanel, panelTab, loadUpVideos, loadMoreRelated]);
+  }, [showPlayerSettings, showDanmakuSettings, showControls, showRelated, showQuality, showSubPanel, showSpeedPanel, openRelatedPanel, closeRelatedPanel, panelTab, previewVideos.length, loadUpVideos, loadMoreRelated]);
 
   // Magic Remote: waving the pointer must summon the controls bar (the D-pad
   // path was the only way in). Throttled; ignored while a panel/end screen has
@@ -3395,7 +3376,7 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
         {(showRelated || previewVideos.length > 0) && (
           <div className={`player-related-panel ${!showRelated ? 'player-recommendation-preview' : ''}`}
             role={!showRelated ? 'button' : undefined} tabIndex={-1}
-            onClick={!showRelated ? openRelatedPanel : undefined}
+            onClickCapture={!showRelated ? e => { e.stopPropagation(); openRelatedPanel(); } : undefined}
             aria-label={!showRelated ? t('向下浏览视频') : undefined}>
             <div className="player-related-heading">
             {!showRelated && <span className="player-recommendation-hint"><span aria-hidden="true">↓</span>{t('向下浏览视频')}</span>}
@@ -3421,13 +3402,13 @@ function PlayerPage({ video, navigation, onBack, onPlayNext, onRetry, isRetry, a
             </div>
 
             <div className="player-related-scroll">{(() => {
-              if (shelfVideos.length === 0) {
+              if (previewVideos.length === 0) {
                 return <div style={{ color: '#888', fontSize: 18, padding: '20px 4px' }}>
                   {panelTab === 'up' ? (upMidRef.current ? t('加载中…') : t('暂无 UP 主信息')) : panelTab === 'parts' ? t('暂无选集') : t('暂无相关推荐')}
                 </div>;
               }
               return (
-                <PlayerRecommendationGrid list={shelfVideos} panelTab={panelTab} currentCid={cidRef.current}
+                <PlayerRecommendationGrid key={panelTab} list={previewVideos} panelTab={panelTab} currentCid={cidRef.current} showCommentRail={showCommentRail}
                   focusedIndex={focusArea === 'related' ? focusIdx : -1} onChoose={chooseRecommendation} onHover={hoverRecommendation} />
               );
             })()}</div>

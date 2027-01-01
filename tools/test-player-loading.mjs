@@ -1080,14 +1080,16 @@ await run('PGC remote reaches an episode beyond the first 60', 'pgc-success', as
   const { streams } = await pgcFixture(page, episodes);
   await page.evaluate(() => window.__openVideo({ isBangumi: true, seasonId: 111 }));
   await page.locator('.related-card').first().waitFor({ state: 'attached' });
-  assert.equal(await page.locator('.related-card').count(), 60);
+  assert.equal(await page.locator('.related-card').count(), 24);
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('ArrowDown');
   await page.keyboard.press('ArrowDown');
   const focused = page.locator('.related-card.focused');
   await focused.waitFor();
   for (let row = 0; row < 15; row++) await page.keyboard.press('ArrowDown');
+  await page.locator('.related-card.focused[data-shelf-index="60"]').waitFor();
   assert.match(await focused.innerText(), /61/);
+  assert.ok(await page.locator('.related-card').count() <= 24);
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => window.__probe.mpds.length > 1);
   assert.deepEqual(streams, [['222', '333', '80'], ['282', '393', '80']]);

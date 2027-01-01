@@ -50,6 +50,11 @@ async function compare(bvid, reported) {
     const part = view.data?.pages?.[0];
     if (view.code !== 0 || !part?.cid) throw Object.assign(new Error('No first part'), { code: view.code });
     result.parts = view.data.pages.length;
+    // A single-part video can be in a large collection. Count the entries
+    // returned to the player, in section order, without exposing titles.
+    const season = view.data.ugc_season;
+    const sectionSizes = (season?.sections || []).map(section => section.episodes?.length || 0);
+    result.ugcSeason = season ? { sectionSizes, episodes: sectionSizes.reduce((sum, n) => sum + n, 0) } : null;
     result.firstPart = {
       seconds: number(part.duration), width: number(part.dimension?.width), height: number(part.dimension?.height),
     };
@@ -91,5 +96,6 @@ if (process.argv.includes('--playback')) {
 } else {
   const samples = [];
   for (const [id, label] of cases) samples.push(await compare(id, label));
+  if (process.argv.includes('--include-c4')) samples.push(await compare('BV1NhyJzfEWN', 'c4-shelf'));
   console.log(JSON.stringify({ at: new Date().toISOString(), requestedQn: qn, samples }, null, 2));
 }

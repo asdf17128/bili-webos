@@ -521,8 +521,17 @@
   scroll-behavior: smooth;
   overflow-x: hidden;
   overflow-y: auto;
+  overflow-anchor: none;
+  scrollbar-width: none;
   margin: 0 -10px;
   padding: 10px;
+}
+
+/* webOS Chromium versions that predate scrollbar-width. */
+.player-controls-vod .player-related-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 /* Keep the same scroll/clipping layer during transform-only expansion.

@@ -221,6 +221,15 @@ async function fixture(options = {}) {
             ],
           }],
         };
+        if (options.collection > 2) {
+          const episodes = data.ugc_season.sections[0].episodes;
+          for (let i = 2; i < options.collection; i++) episodes.push({
+            bvid: 'BVControlsSeason' + (i + 1), aid: 100 + i, cid: 2 + i, title: '合集第 ' + (i + 1) + ' 集',
+            arc: { ...episodes[0].arc, pic: `https://fixture.invalid/controls-cover-${i}.svg` },
+          });
+          const current = episodes.find(item => item.bvid === url.searchParams.get('bvid'));
+          if (current) Object.assign(data, current, { pages: [{ cid: current.cid }] });
+        }
       }
     }
     if (url.pathname.endsWith('/relation/stat')) {
@@ -1172,6 +1181,126 @@ if (!baseline) {
     f.checkpoints = { ...f.checkpoints, repeatedHeightWrites: writes };
     assert.equal(writes, 0);
   });
+  // The reported single-P video belongs to a collection with 902 entries.
+  // Measure the exact Down / Up / Down path, separately from left/right navigation.
+  await run('large collection opens and closes without rebuilding cards', { collection: 902, performance: true }, async ({ page }) => {
+    await openControls(page);
+    const count = await page.evaluate(async () => {
+      window.__timing = (await import('/src/player/controlTiming.js')).controlTiming;
+      window.__timing.reset();
+      const cards = [...document.querySelectorAll('.related-card')];
+      window.__firstRows = cards.slice(0, 8);
+      const initial = window.__renderCounts.RecommendationCard;
+      window.__renderCounts.RecommendationCard = 0;
+      return { mounted: cards.length, initial };
+    });
+    assert.ok(count.initial >= 8, 'counter observed the initial card renders');
+    assert.ok(count.mounted >= 8 && count.mounted <= 24, `mounted ${count.mounted} cards for two visible rows`);
+    for (const key of ['ArrowDown', 'ArrowUp', 'ArrowDown']) {
+      await page.keyboard.press(key);
+      await page.locator('.panel-tab-row').waitFor({ state: key === 'ArrowDown' ? 'visible' : 'detached' });
+      assert.equal(await page.locator('.related-card.focused').count(), 0);
+      assert.ok(await page.evaluate(() => {
+        const cards = document.querySelectorAll('.related-card');
+        return window.__firstRows.every((card, i) => card === cards[i]);
+      }), 'the two initial rows retain their elements');
+      assert.equal(await page.evaluate(() => window.__renderCounts.RecommendationCard), 0, 'no card work on shelf toggle');
+    }
+    assert.equal(await page.evaluate(() => window.__timing.snapshot().playing?.keys), 3);
+    assert.equal(await page.locator('.panel-tab-row > div').first().innerText(), '合集 · 902');
+  });
+
+  async function playCollectionItem(page, number, select) {
+    const [request] = await Promise.all([page.waitForRequest('**/x/player/wbi/playurl?**'), select()]);
+    const params = new URL(request.url()).searchParams;
+    assert.equal(params.get('bvid'), 'BVControlsSeason' + number);
+    assert.equal(params.get('cid'), String(number + 1));
+    await page.waitForFunction(() => window.__controlsProbe.loads === 2);
+  }
+
+  await run('large collection preserves global indices through tab changes and deep remote navigation', { collection: 902 }, async ({ page }) => {
+    await openControls(page);
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowRight');
+    await page.locator('.related-card').first().getByText('寻找生活的另一种可能').waitFor();
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowDown');
+    await focusedCard(page, 0);
+    for (let row = 0; row < 32; row++) await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowUp');
+    await page.keyboard.press('ArrowRight');
+    const focused = page.locator('.related-card.focused');
+    assert.equal(await focused.getAttribute('data-shelf-index'), '121');
+    assert.match(await focused.innerText(), /合集第 122 集/);
+    await page.waitForFunction(() => {
+      const card = document.querySelector('.related-card.focused')?.getBoundingClientRect();
+      const shelf = document.querySelector('.player-related-scroll').getBoundingClientRect();
+      return card && card.top >= shelf.top && card.bottom <= shelf.bottom;
+    });
+    assert.ok(await page.locator('.related-card').count() <= 24);
+    await playCollectionItem(page, 122, () => page.keyboard.press('Enter'));
+  });
+
+  await run('large collection keeps the same row when the comment rail changes card width', { collection: 902 }, async ({ page }) => {
+    await openControls(page);
+    await page.keyboard.press('ArrowDown');
+    const list = page.locator('.player-related-scroll');
+    await list.evaluate(el => {
+      el.style.scrollBehavior = 'auto';
+      el.scrollTop = 100 * parseFloat(el.firstElementChild.style.getPropertyValue('--shelf-stride'));
+    });
+    const row = page.locator('[data-shelf-index="400"]');
+    await row.waitFor();
+    const offset = () => row.evaluate(card => card.getBoundingClientRect().top - card.closest('.player-related-scroll').getBoundingClientRect().top);
+    const original = await offset();
+    await page.keyboard.press('Escape');
+    await focusPrimary(page, 'comments');
+    await page.keyboard.press('Enter');
+    await page.locator('.comment-rail-body').waitFor();
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ArrowDown');
+    await page.locator('.panel-tab-row').waitFor();
+    await page.waitForTimeout(450);
+    assert.ok(Math.abs(await offset() - original) < 2, 'row stays visible after narrowing the player');
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.waitForTimeout(350);
+    assert.ok(Math.abs(await offset() - original) < 2, 'row stays visible on resize');
+  });
+
+  await run('large collection wheel scrolls beyond the first window and pointer plays the last card', { collection: 902 }, async ({ page }) => {
+    await openControls(page);
+    await page.locator('.player-recommendation-preview').click();
+    await page.locator('.panel-tab-row').waitFor();
+    await page.waitForTimeout(450); // ignore wheel events from the opening gesture
+    const list = page.locator('.player-related-scroll');
+    assert.ok(await list.evaluate(el => {
+      const hidden = getComputedStyle(el).scrollbarWidth === 'none'
+        || getComputedStyle(el, '::-webkit-scrollbar').display === 'none';
+      return hidden && el.offsetWidth === el.clientWidth && el.scrollHeight > el.clientHeight;
+    }), 'collection stays scrollable without a visible scrollbar or gutter');
+    const box = await list.boundingBox();
+    await page.mouse.move(box.x + 100, box.y + 100);
+    for (let row = 1; row <= 7; row++) {
+      await page.mouse.wheel(0, 120);
+      await page.waitForFunction(row => {
+        const card = document.querySelector('[data-shelf-index="' + (row * 4) + '"]');
+        const list = document.querySelector('.player-related-scroll');
+        return card && Math.abs(card.getBoundingClientRect().top - list.getBoundingClientRect().top) < 16;
+      }, row);
+    }
+    await list.evaluate(el => { el.style.scrollBehavior = 'auto'; el.scrollTop = el.scrollHeight; });
+    const last = page.locator('.related-card[data-shelf-index="901"]');
+    await last.waitFor();
+    assert.match(await last.innerText(), /合集第 902 集/);
+    assert.ok(await page.locator('.related-card').count() <= 24);
+    await page.locator('.related-card[data-shelf-index="899"]').hover();
+    await page.keyboard.press('ArrowDown');
+    assert.equal(await page.locator('.related-card.focused').getAttribute('data-shelf-index'), '901',
+      'Down from column four lands on the last item of the two-card final row');
+    await playCollectionItem(page, 902, () => last.click());
+  });
+
   await run('recommendation focus only updates the two affected cards', { performance: true }, async f => {
     await openControls(f.page);
     await f.page.keyboard.press('ArrowDown');
@@ -1287,6 +1416,7 @@ if (!baseline) {
     await f.page.mouse.wheel(0, -240);
     await f.page.waitForTimeout(300);
     assert.equal((await state(f.page)).expanded, true, 'scrolling up through content does not collapse early');
+    assert.equal(await list.evaluate(el => el.scrollTop), 0, 'reversing a fractional row leaves no residual pixel');
     await f.page.mouse.wheel(0, -120);
     await f.page.waitForTimeout(300);
     assert.equal((await state(f.page)).expanded, false, 'wheel up at the beginning collapses');
